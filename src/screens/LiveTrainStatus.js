@@ -15,6 +15,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView, BlurTargetView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import Svg, {
   Path,
@@ -132,6 +133,14 @@ const STRINGS = {
     appSub: 'Search by train or find trains between two stations',
     spotTitle: 'Spot Any Train',
     spotSub: 'Search by name (e.g. Chitrakoot) or number (e.g. 14123)',
+    realtimeTitle: 'Real-Time Train Status',
+    realtimeSub: 'Search by number (e.g., 14123)',
+    fromStationLabel: 'From Station',
+    toStationLabel: 'To Station',
+    fromStationPlaceholder: 'Enter source station...',
+    toStationPlaceholder: 'Enter destination station...',
+    trainSearchPlaceholder: 'Train No. / Train Name',
+    findTrains: 'Find Trains',
     searchPlaceholder: 'Enter train name or number...',
     categoriesLabel: 'Live Categories',
     quickFilters: 'Quick filters',
@@ -174,7 +183,6 @@ const STRINGS = {
     connectingSignal: 'Connecting live signal...',
     kmMilestone: (km) => `${km} km`,
     sch: 'Sch',
-    liveGps: 'LIVE · GPS',
     speedLabel: 'Speed',
     gaugeLabel: 'SPEED',
     platformShort: 'PF',
@@ -245,6 +253,14 @@ const STRINGS = {
     appSub: 'ट्रेन से या कहाँ से–कहाँ तक, दोनों तरह से खोजें',
     spotTitle: 'ट्रेन खोजें',
     spotSub: 'ट्रेन का नाम (उदा. चित्रकूट) या नंबर (उदा. 14123) डालें',
+    realtimeTitle: 'लाइव ट्रेन स्थिति',
+    realtimeSub: 'नंबर से खोजें (जैसे 14123)',
+    fromStationLabel: 'प्रस्थान स्टेशन',
+    toStationLabel: 'गंतव्य स्टेशन',
+    fromStationPlaceholder: 'स्रोत स्टेशन दर्ज करें...',
+    toStationPlaceholder: 'गंतव्य स्टेशन दर्ज करें...',
+    trainSearchPlaceholder: 'ट्रेन नंबर / नाम',
+    findTrains: 'ट्रेनें खोजें',
     searchPlaceholder: 'ट्रेन का नाम या नंबर डालें...',
     categoriesLabel: 'लाइव श्रेणियां',
     quickFilters: 'क्विक फ़िल्टर',
@@ -287,7 +303,6 @@ const STRINGS = {
     connectingSignal: 'सिग्नल से संपर्क हो रहा है...',
     kmMilestone: (km) => `${km} किमी`,
     sch: 'निर्धारित',
-    liveGps: 'लाइव · जीपीएस',
     speedLabel: 'स्पीड',
     gaugeLabel: 'गति',
     platformShort: 'प्लेटफ़ॉर्म',
@@ -395,22 +410,22 @@ function createStyles(c, drawerWidth) {
       width: 280,
       height: 280,
       borderRadius: 140,
-      backgroundColor: c.emeraldGlow,
+      backgroundColor: isDark ? 'rgba(16, 185, 129, 0.32)' : c.emeraldGlow,
     },
     ambientBlobA: {
-      top: -120,
-      right: -100,
+      top: 90,
+      right: -60,
     },
     ambientBlobSmall: {
       position: 'absolute',
       width: 220,
       height: 220,
       borderRadius: 110,
-      backgroundColor: c.indigoGlow,
+      backgroundColor: isDark ? 'rgba(99, 102, 241, 0.26)' : c.indigoGlow,
     },
     ambientBlobB: {
-      bottom: 30,
-      left: -110,
+      bottom: 100,
+      left: -90,
     },
 
     // HEADER ------------------------------------------------------------
@@ -441,24 +456,6 @@ function createStyles(c, drawerWidth) {
       fontWeight: '800',
       color: c.text,
       letterSpacing: 0.2,
-    },
-    headerStatusRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginTop: 3,
-    },
-    headerLiveDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: c.emerald,
-      marginRight: 5,
-    },
-    headerStatusText: {
-      fontSize: 9,
-      fontWeight: '800',
-      color: c.emerald,
-      letterSpacing: 1.1,
     },
     headerActions: {
       flexDirection: 'row',
@@ -494,100 +491,134 @@ function createStyles(c, drawerWidth) {
 
     // HERO SEARCH CARD --------------------------------------------------
     heroCard: {
-      borderRadius: 22,
-      backgroundColor: c.glass,
+      borderRadius: 24,
       borderWidth: 1,
-      borderColor: c.border,
-      padding: 16,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+      backgroundColor: 'transparent',
+      padding: 14,
       marginTop: 4,
       overflow: 'hidden',
-      ...cardShadow,
+      shadowColor: '#000000',
+      shadowOpacity: 0.45,
+      shadowRadius: 32,
+      shadowOffset: { width: 0, height: 12 },
+      elevation: 12,
+    },
+    heroSurface: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 24,
+    },
+    heroGlassTint: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 24,
+    },
+    heroHighlight: {
+      position: 'absolute',
+      top: 0,
+      left: 20,
+      right: 20,
+      height: 1,
+      backgroundColor: 'rgba(255, 255, 255, 0.45)',
     },
     heroGlow: {
       position: 'absolute',
-      width: 190,
-      height: 190,
-      borderRadius: 95,
+      width: 200,
+      height: 200,
+      borderRadius: 100,
       backgroundColor: c.emeraldGlow,
-      top: -100,
-      right: -70,
+      top: -110,
+      right: -80,
     },
     heroTop: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: 14,
+      marginBottom: 10,
     },
     heroIconBadge: {
-      width: 42,
-      height: 42,
+      width: 48,
+      height: 48,
       borderRadius: 14,
       alignItems: 'center',
       justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.22)',
+      shadowColor: '#000000',
+      shadowOpacity: 0.4,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 4,
     },
     heroTitleWrap: {
       flex: 1,
-      marginLeft: 12,
+      marginLeft: 13,
     },
     heroTitle: {
       fontSize: 19,
       fontWeight: '800',
-      color: c.text,
-      letterSpacing: -0.3,
+      color: isDark ? '#F8FAFC' : c.text,
+      letterSpacing: -0.35,
     },
     heroSubtitle: {
-      fontSize: 11.5,
-      color: c.textMuted,
-      marginTop: 2,
+      fontSize: 12,
+      color: isDark ? '#94A3B8' : c.textMuted,
+      marginTop: 3,
       lineHeight: 16,
     },
-    segment: {
-      flexDirection: 'row',
-      backgroundColor: c.inputBg,
-      borderRadius: 14,
-      padding: 4,
+
+    stationBox: {
+      position: 'relative',
+      borderRadius: 16,
       borderWidth: 1,
-      borderColor: c.border,
-      marginBottom: 14,
+      borderColor: 'rgba(255, 255, 255, 0.08)',
+      backgroundColor: 'rgba(10, 18, 22, 0.45)',
+      marginBottom: 8,
     },
-    segmentBtn: {
-      flex: 1,
-      flexDirection: 'row',
+    stationField: {
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      minHeight: 52,
+      justifyContent: 'center',
+    },
+    stationFieldTop: {
+      borderBottomWidth: 1,
+      borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    },
+    swapFloat: {
+      position: 'absolute',
+      right: 12,
+      top: 38,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: '#134E4A',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.18)',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 9,
-      borderRadius: 11,
-    },
-    segmentBtnActive: {
-      backgroundColor: c.emerald,
-    },
-    segmentText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: c.textMuted,
-    },
-    segmentTextActive: {
-      color: c.onEmerald,
-      fontWeight: '800',
+      shadowColor: '#000000',
+      shadowOpacity: 0.35,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 4,
     },
 
     inputShell: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: c.inputBg,
-      borderRadius: 14,
+      backgroundColor: 'rgba(10, 18, 22, 0.45)',
+      borderRadius: 16,
       borderWidth: 1,
-      borderColor: c.border,
-      paddingLeft: 12,
+      borderColor: 'rgba(255, 255, 255, 0.08)',
+      paddingLeft: 14,
       paddingRight: 5,
-      minHeight: 52,
+      height: 52,
     },
     input: {
       flex: 1,
-      color: c.text,
+      color: '#F8FAFC',
       fontSize: 14,
       fontWeight: '600',
-      paddingVertical: 12,
+      paddingVertical: 0,
       paddingHorizontal: 8,
     },
     inputClear: {
@@ -599,66 +630,96 @@ function createStyles(c, drawerWidth) {
       borderRadius: 12,
       alignItems: 'center',
       justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.25)',
     },
 
-    filterLabelRow: {
+    // CATEGORY CAROUSEL -------------------------------------------------
+    categoryBar: {
+      position: 'relative',
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      marginTop: 16,
-      marginBottom: 8,
+      borderRadius: 22,
+      paddingVertical: 8,
+      paddingHorizontal: 18,
+      marginTop: 14,
+      marginBottom: 16,
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.14)',
+      ...cardShadow,
     },
-    filterLabel: {
-      fontSize: 9.5,
-      fontWeight: '800',
-      letterSpacing: 1.2,
-      color: c.textDim,
-      textTransform: 'uppercase',
+    categorySurface: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 22,
     },
-    chipRow: {
+    categoryGlassTint: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 22,
+    },
+    categoryChevron: {
+      position: 'absolute',
+      zIndex: 3,
+      elevation: 3,
+      top: '50%',
+      marginTop: -16,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(25, 40, 45, 0.9)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.18)',
+    },
+    categoryChevronLeft: {
+      left: -12,
+    },
+    categoryChevronRight: {
+      right: -12,
+    },
+    categoryScroll: {
+      flex: 1,
       gap: 8,
-      paddingRight: 8,
-      paddingBottom: 2,
+      paddingLeft: 28,
+      paddingRight: 28,
     },
-    chip: {
+    categoryPill: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
       paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 20,
-      backgroundColor: c.glassSoft,
+      paddingVertical: 9,
+      borderRadius: 14,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : c.glassSoft,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : c.border,
     },
-    chipActive: {
-      backgroundColor: c.emerald,
-      borderColor: c.emerald,
+    categoryPillActive: {
+      backgroundColor: isDark ? 'rgba(16, 122, 95, 0.35)' : c.emeraldSoft,
+      borderColor: '#10B981',
     },
-    chipText: {
+    categoryLabel: {
       fontSize: 11,
       fontWeight: '700',
-      color: c.textMuted,
+      color: isDark ? '#CBD5E1' : c.textMuted,
     },
-    chipTextActive: {
-      color: c.onEmerald,
+    categoryLabelActive: {
+      color: isDark ? '#FFFFFF' : c.emerald,
+      fontWeight: '800',
     },
 
     // ROUTE FORM --------------------------------------------------------
     routeFieldRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: c.inputBg,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
       minHeight: 58,
     },
     routeFieldActive: {
-      borderColor: c.emerald,
-      backgroundColor: c.emeraldSoft,
+      backgroundColor: 'rgba(16, 185, 129, 0.08)',
     },
     routeFieldDotWrap: {
       width: 22,
@@ -678,48 +739,19 @@ function createStyles(c, drawerWidth) {
     },
     routeFieldBody: {
       flex: 1,
+      paddingRight: 44,
     },
     routeFieldLabel: {
-      fontSize: 8.5,
-      fontWeight: '800',
-      letterSpacing: 1,
-      color: c.textDim,
-      textTransform: 'uppercase',
+      fontSize: 11,
+      fontWeight: '700',
+      color: '#94A3B8',
     },
     routeFieldInput: {
-      color: c.text,
-      fontSize: 13,
+      color: '#F8FAFC',
+      fontSize: 14,
       fontWeight: '600',
       paddingVertical: 2,
-      marginTop: 1,
-    },
-    swapRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 8,
-    },
-    swapLine: {
-      flex: 1,
-      height: 1,
-      backgroundColor: c.border,
-    },
-    swapBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      marginHorizontal: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 20,
-      backgroundColor: c.amberSoft,
-      borderWidth: 1,
-      borderColor: c.amberBorder,
-    },
-    swapText: {
-      fontSize: 10.5,
-      fontWeight: '800',
-      color: c.amber,
-      letterSpacing: 0.3,
+      marginTop: 2,
     },
     dateRow: {
       flexDirection: 'row',
@@ -756,19 +788,26 @@ function createStyles(c, drawerWidth) {
       color: c.textMuted,
     },
     primaryBtn: {
-      borderRadius: 14,
-      paddingVertical: 14,
+      borderRadius: 9999,
+      height: 52,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
       marginTop: 14,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.25)',
+      shadowColor: '#000000',
+      shadowOpacity: 0.3,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 4,
     },
     primaryBtnText: {
-      fontSize: 13.5,
+      fontSize: 16,
       fontWeight: '800',
-      color: c.onEmerald,
-      letterSpacing: 0.3,
+      color: '#FFFFFF',
+      letterSpacing: 0.2,
     },
     errorBox: {
       flexDirection: 'row',
@@ -2183,7 +2222,7 @@ function LanguageToggle({ lang, onToggle, styles, c }) {
 }
 
 // =========================================================================
-// GLASS HEADER — menu, brand, live network badge, theme + language
+// GLASS HEADER — menu, brand, theme + language
 // =========================================================================
 function AppHeader({
   t,
@@ -2194,7 +2233,6 @@ function AppHeader({
   themeMode,
   onToggleTheme,
   onOpenMenu,
-  pulseAnim,
 }) {
   return (
     <View style={styles.header}>
@@ -2206,12 +2244,6 @@ function AppHeader({
         <Text style={styles.headerTitle} numberOfLines={1}>
           {t.appTitle}
         </Text>
-        <View style={styles.headerStatusRow}>
-          <Animated.View
-            style={[styles.headerLiveDot, { transform: [{ scale: pulseAnim }] }]}
-          />
-          <Text style={styles.headerStatusText}>{t.liveGps}</Text>
-        </View>
       </View>
 
       <View style={styles.headerActions}>
@@ -2865,7 +2897,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
   const [toSuggestions, setToSuggestions] = useState([]);
   const [activeStationField, setActiveStationField] = useState(null);
   const [stationSearchingField, setStationSearchingField] = useState(null);
-  const [routeDateOffset, setRouteDateOffset] = useState(0);
+  const [routeDateOffset] = useState(0);
   const [routeResults, setRouteResults] = useState([]);
   const [routeMeta, setRouteMeta] = useState(null);
   const [routeSearched, setRouteSearched] = useState(false);
@@ -2886,6 +2918,8 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
   const stationTimersRef = useRef({ from: null, to: null });
   const stationQueryRef = useRef({ from: '', to: '' });
   const searchScrollRef = useRef(null);
+  const categoryScrollRef = useRef(null);
+  const blurTargetRef = useRef(null);
 
   const { width: viewportWidth } = useWindowDimensions();
   const drawerWidth = Math.min(330, viewportWidth * 0.86);
@@ -3131,17 +3165,6 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
     }
   }, [fromQuery, toQuery, fromStation, toStation, routeDateOffset, lang, t, parseStationInput, runRouteSearch]);
 
-  const handleRouteDateChange = useCallback(
-    (offset) => {
-      if (offset === routeDateOffset) return;
-      setRouteDateOffset(offset);
-      if (fromStation && toStation && routeSearched) {
-        runRouteSearch(fromStation, toStation, offset);
-      }
-    },
-    [routeDateOffset, fromStation, toStation, routeSearched, runRouteSearch]
-  );
-
   // Pulse animation for live train marker
   useEffect(() => {
     const loop = Animated.loop(
@@ -3235,13 +3258,13 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
     [refreshAnim]
   );
 
-  // Poll every 60s — keeps free-tier API quotas (RailCore 100/day) usable.
+  // Poll every 5 min — keeps RailCore free-tier quota (100/day) usable all day.
   useEffect(() => {
     if (!selectedTrain) return;
     const num = selectedTrain.number || selectedTrain.trainNumber;
     const interval = setInterval(() => {
       loadTrainStatus(num, selectedDateOffset);
-    }, 60000);
+    }, 300000);
     return () => clearInterval(interval);
   }, [selectedTrain, selectedDateOffset, loadTrainStatus]);
 
@@ -3285,6 +3308,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
 
   // Category Chip click
   const handleCategoryPress = useCallback((cat) => {
+    setSearchMode('train');
     setActiveCategory(cat.id);
     setQuery('');
     setIsSearching(true);
@@ -3317,6 +3341,24 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
       handleSelectTrain(dynamicCustom);
     }
   }, [query, searchResults, handleSelectTrain]);
+
+  // Find Trains CTA: route search when both stations are set, otherwise direct.
+  const handleFindTrains = useCallback(() => {
+    const hasFrom = !!(fromStation || (fromQuery || '').trim());
+    const hasTo = !!(toStation || (toQuery || '').trim());
+    if (hasFrom && hasTo) {
+      setSearchMode('route');
+      handleRouteSearch();
+      return;
+    }
+    if ((query || '').trim()) {
+      setSearchMode('train');
+      handleSearchSubmit();
+      return;
+    }
+    setSearchMode('route');
+    handleRouteSearch();
+  }, [fromStation, toStation, fromQuery, toQuery, query, handleRouteSearch, handleSearchSubmit]);
 
   // Share status
   const handleShareStatus = useCallback(async () => {
@@ -3528,11 +3570,13 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
     return (
       <View style={styles.screen}>
         <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
-        <LinearGradient colors={c.bgGradient} style={StyleSheet.absoluteFill} />
-        <View pointerEvents="none" style={styles.ambientLayer}>
-          <View style={[styles.ambientBlob, styles.ambientBlobA]} />
-          <View style={[styles.ambientBlobSmall, styles.ambientBlobB]} />
-        </View>
+        <BlurTargetView ref={blurTargetRef} style={StyleSheet.absoluteFill}>
+          <LinearGradient colors={c.bgGradient} style={StyleSheet.absoluteFill} />
+          <View pointerEvents="none" style={styles.ambientLayer}>
+            <View style={[styles.ambientBlob, styles.ambientBlobA]} />
+            <View style={[styles.ambientBlobSmall, styles.ambientBlobB]} />
+          </View>
+        </BlurTargetView>
 
         <AppHeader
           t={t}
@@ -3543,7 +3587,6 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
           themeMode={themeMode}
           onToggleTheme={() => handleToggleTheme()}
           onOpenMenu={() => openDrawer('main')}
-          pulseAnim={pulseAnim}
         />
 
         <ScrollView
@@ -3553,267 +3596,233 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* SPOT / ROUTE COMMAND CARD */}
+          {/* MAIN SEARCH CARD */}
           <View style={styles.heroCard}>
+            <BlurView
+              pointerEvents="none"
+              blurTarget={blurTargetRef}
+              intensity={45}
+              tint="dark"
+              blurMethod="dimezisBlurView"
+              style={styles.heroSurface}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(255, 255, 255, 0.22)', 'rgba(19, 35, 38, 0.28)']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.heroGlassTint}
+            />
+            <View pointerEvents="none" style={styles.heroHighlight} />
             <View pointerEvents="none" style={styles.heroGlow} />
 
             <View style={styles.heroTop}>
               <LinearGradient
-                colors={[c.emerald, c.emeraldDeep]}
+                colors={['#245B56', '#0E2927']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 style={styles.heroIconBadge}
               >
-                <MaterialCommunityIcons name="train-car" size={20} color={c.onEmerald} />
+                <MaterialCommunityIcons name="train" size={24} color="#F8FAFC" />
               </LinearGradient>
               <View style={styles.heroTitleWrap}>
-                <Text style={styles.heroTitle}>
-                  {searchMode === 'train' ? t.spotTitle : t.routeTitle}
-                </Text>
-                <Text style={styles.heroSubtitle} numberOfLines={2}>
-                  {searchMode === 'train' ? t.spotSub : t.routeSub}
-                </Text>
-              </View>
-              <View style={styles.livePill}>
-                <View style={styles.liveDot} />
-                <Text style={styles.livePillText}>LIVE</Text>
+                <Text style={styles.heroTitle}>{t.realtimeTitle}</Text>
+                <Text style={styles.heroSubtitle}>{t.realtimeSub}</Text>
               </View>
             </View>
 
-            <View style={styles.segment}>
-              <TouchableOpacity
-                style={[styles.segmentBtn, searchMode === 'train' && styles.segmentBtnActive]}
-                onPress={() => setSearchMode('train')}
-                activeOpacity={0.85}
+            <View style={styles.stationBox}>
+              <View
+                style={[
+                  styles.stationField,
+                  styles.stationFieldTop,
+                  activeStationField === 'from' && styles.routeFieldActive,
+                ]}
               >
-                <MaterialCommunityIcons
-                  name="train"
-                  size={15}
-                  color={searchMode === 'train' ? c.onEmerald : c.textMuted}
+                <Text style={styles.routeFieldLabel}>{t.fromStationLabel}</Text>
+                <TextInput
+                  style={styles.routeFieldInput}
+                  value={fromQuery}
+                  onChangeText={(text) => {
+                    setSearchMode('route');
+                    handleStationQueryChange(text, 'from');
+                  }}
+                  placeholder={t.fromStationPlaceholder}
+                  placeholderTextColor="#64748B"
+                  autoCapitalize="characters"
+                  returnKeyType="search"
+                  onSubmitEditing={handleRouteSearch}
+                  onFocus={() => setActiveStationField('from')}
                 />
-                <Text
-                  style={[styles.segmentText, searchMode === 'train' && styles.segmentTextActive]}
-                >
-                  {t.modeTrain}
-                </Text>
-              </TouchableOpacity>
+              </View>
 
-              <TouchableOpacity
-                style={[styles.segmentBtn, searchMode === 'route' && styles.segmentBtnActive]}
-                onPress={() => setSearchMode('route')}
-                activeOpacity={0.85}
+              <View
+                style={[
+                  styles.stationField,
+                  activeStationField === 'to' && styles.routeFieldActive,
+                ]}
               >
-                <MaterialCommunityIcons
-                  name="map-marker-path"
-                  size={15}
-                  color={searchMode === 'route' ? c.onEmerald : c.textMuted}
+                <Text style={styles.routeFieldLabel}>{t.toStationLabel}</Text>
+                <TextInput
+                  style={styles.routeFieldInput}
+                  value={toQuery}
+                  onChangeText={(text) => {
+                    setSearchMode('route');
+                    handleStationQueryChange(text, 'to');
+                  }}
+                  placeholder={t.toStationPlaceholder}
+                  placeholderTextColor="#64748B"
+                  autoCapitalize="characters"
+                  returnKeyType="search"
+                  onSubmitEditing={handleRouteSearch}
+                  onFocus={() => setActiveStationField('to')}
                 />
-                <Text
-                  style={[styles.segmentText, searchMode === 'route' && styles.segmentTextActive]}
-                >
-                  {t.modeRoute}
-                </Text>
+              </View>
+
+              <TouchableOpacity style={styles.swapFloat} onPress={handleSwapPress} activeOpacity={0.85}>
+                <Animated.View style={{ transform: [{ rotate: swapRotate }] }}>
+                  <MaterialCommunityIcons name="swap-vertical" size={18} color="#FFFFFF" />
+                </Animated.View>
               </TouchableOpacity>
             </View>
 
-            {searchMode === 'train' ? (
-              <>
-                <View style={styles.inputShell}>
-                  <MaterialCommunityIcons name="magnify" size={20} color={c.textMuted} />
-                  <TextInput
-                    style={styles.input}
-                    value={query}
-                    onChangeText={handleQueryChange}
-                    placeholder={t.searchPlaceholder}
-                    placeholderTextColor={c.textDim}
-                    autoCapitalize="characters"
-                    returnKeyType="search"
-                    onSubmitEditing={handleSearchSubmit}
-                  />
-                  {query.length > 0 && (
-                    <TouchableOpacity onPress={() => handleQueryChange('')} style={styles.inputClear}>
-                      <Ionicons name="close-circle" size={18} color={c.textDim} />
-                    </TouchableOpacity>
-                  )}
-                  <LinearGradient colors={[c.emerald, c.emeraldDeep]} style={styles.inputSubmit}>
-                    <TouchableOpacity
-                      onPress={handleSearchSubmit}
-                      activeOpacity={0.85}
-                      style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' }}
-                    >
-                      {isSearching ? (
-                        <ActivityIndicator size="small" color={c.onEmerald} />
-                      ) : (
-                        <MaterialCommunityIcons name="arrow-right" size={18} color={c.onEmerald} />
-                      )}
-                    </TouchableOpacity>
-                  </LinearGradient>
-                </View>
+            {renderStationSuggestions('from')}
+            {renderStationSuggestions('to')}
 
-                <View style={styles.filterLabelRow}>
-                  <Text style={styles.filterLabel}>{t.quickFilters}</Text>
-                </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.chipRow}
-                >
-                  {DYNAMIC_CATEGORIES.map((cat) => {
-                    const isCatActive = activeCategory === cat.id;
-                    const label = lang === 'hi' ? cat.labelHi : cat.labelEn;
-                    return (
-                      <TouchableOpacity
-                        key={cat.id}
-                        style={[styles.chip, isCatActive && styles.chipActive]}
-                        onPress={() => handleCategoryPress(cat)}
-                        activeOpacity={0.8}
-                      >
-                        <MaterialCommunityIcons
-                          name={cat.icon}
-                          size={14}
-                          color={isCatActive ? c.onEmerald : c.amber}
-                        />
-                        <Text style={[styles.chipText, isCatActive && styles.chipTextActive]}>
-                          {label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </>
-            ) : (
-              <View>
-                <View
-                  style={[
-                    styles.routeFieldRow,
-                    activeStationField === 'from' && styles.routeFieldActive,
-                  ]}
-                >
-                  <View style={styles.routeFieldDotWrap}>
-                    <View style={styles.routeDotFrom} />
-                  </View>
-                  <View style={styles.routeFieldBody}>
-                    <Text style={styles.routeFieldLabel}>{t.fromLabel}</Text>
-                    <TextInput
-                      style={styles.routeFieldInput}
-                      value={fromQuery}
-                      onChangeText={(text) => handleStationQueryChange(text, 'from')}
-                      placeholder={t.fromPlaceholder}
-                      placeholderTextColor={c.textDim}
-                      autoCapitalize="characters"
-                      returnKeyType="search"
-                      onSubmitEditing={handleRouteSearch}
-                      onFocus={() => setActiveStationField('from')}
-                    />
-                  </View>
-                  {fromQuery.length > 0 && (
-                    <TouchableOpacity
-                      onPress={() => handleStationQueryChange('', 'from')}
-                      style={styles.inputClear}
-                    >
-                      <Ionicons name="close-circle" size={18} color={c.textDim} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                {renderStationSuggestions('from')}
-
-                <View style={styles.swapRow}>
-                  <View style={styles.swapLine} />
-                  <TouchableOpacity
-                    style={styles.swapBtn}
-                    onPress={handleSwapPress}
-                    activeOpacity={0.85}
-                  >
-                    <Animated.View style={{ transform: [{ rotate: swapRotate }] }}>
-                      <MaterialCommunityIcons name="swap-vertical" size={15} color={c.amber} />
-                    </Animated.View>
-                    <Text style={styles.swapText}>{t.swapStations}</Text>
-                  </TouchableOpacity>
-                  <View style={styles.swapLine} />
-                </View>
-
-                <View
-                  style={[
-                    styles.routeFieldRow,
-                    activeStationField === 'to' && styles.routeFieldActive,
-                  ]}
-                >
-                  <View style={styles.routeFieldDotWrap}>
-                    <View style={styles.routeDotTo} />
-                  </View>
-                  <View style={styles.routeFieldBody}>
-                    <Text style={styles.routeFieldLabel}>{t.toLabel}</Text>
-                    <TextInput
-                      style={styles.routeFieldInput}
-                      value={toQuery}
-                      onChangeText={(text) => handleStationQueryChange(text, 'to')}
-                      placeholder={t.toPlaceholder}
-                      placeholderTextColor={c.textDim}
-                      autoCapitalize="characters"
-                      returnKeyType="search"
-                      onSubmitEditing={handleRouteSearch}
-                      onFocus={() => setActiveStationField('to')}
-                    />
-                  </View>
-                  {toQuery.length > 0 && (
-                    <TouchableOpacity
-                      onPress={() => handleStationQueryChange('', 'to')}
-                      style={styles.inputClear}
-                    >
-                      <Ionicons name="close-circle" size={18} color={c.textDim} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                {renderStationSuggestions('to')}
-
-                <View style={styles.dateRow}>
-                  {[0, 1].map((offset) => {
-                    const isActive = routeDateOffset === offset;
-                    return (
-                      <TouchableOpacity
-                        key={offset}
-                        style={[styles.dateChip, isActive && styles.dateChipActive]}
-                        onPress={() => handleRouteDateChange(offset)}
-                        activeOpacity={0.85}
-                      >
-                        <Text
-                          style={[styles.dateChipTitle, isActive && styles.dateChipTitleActive]}
-                        >
-                          {offset === 0 ? t.today : t.tomorrow}
-                        </Text>
-                        <Text style={[styles.dateChipSub, isActive && styles.dateChipSubActive]}>
-                          {getISTDateLabel(offset, lang)}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
+            <View style={styles.inputShell}>
+              <TextInput
+                style={styles.input}
+                value={query}
+                onChangeText={(text) => {
+                  setSearchMode('train');
+                  handleQueryChange(text);
+                }}
+                placeholder={t.trainSearchPlaceholder}
+                placeholderTextColor="#64748B"
+                autoCapitalize="characters"
+                returnKeyType="search"
+                onSubmitEditing={handleSearchSubmit}
+              />
+              {query.length > 0 && (
                 <TouchableOpacity
-                  onPress={handleRouteSearch}
-                  activeOpacity={0.9}
-                  disabled={isRouteSearching}
+                  onPress={() => handleQueryChange('')}
+                  style={styles.inputClear}
                 >
-                  <LinearGradient colors={[c.emerald, c.emeraldDeep]} style={styles.primaryBtn}>
-                    {isRouteSearching ? (
-                      <ActivityIndicator size="small" color={c.onEmerald} />
-                    ) : (
-                      <>
-                        <MaterialCommunityIcons name="magnify" size={18} color={c.onEmerald} />
-                        <Text style={styles.primaryBtnText}>{t.searchTrainsBtn}</Text>
-                      </>
-                    )}
-                  </LinearGradient>
+                  <Ionicons name="close-circle" size={18} color={c.textDim} />
                 </TouchableOpacity>
+              )}
+              <LinearGradient
+                colors={
+                  themeMode === 'dark' ? ['#10B981', '#059669'] : [c.emerald, c.emeraldDeep]
+                }
+                style={styles.inputSubmit}
+              >
+                <TouchableOpacity
+                  onPress={() => {
+                    setSearchMode('train');
+                    handleSearchSubmit();
+                  }}
+                  activeOpacity={0.85}
+                  style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  {isSearching ? (
+                    <ActivityIndicator size="small" color="#04140E" />
+                  ) : (
+                    <Ionicons name="arrow-forward" size={18} color="#04140E" />
+                  )}
+                </TouchableOpacity>
+              </LinearGradient>
+            </View>
 
-                {!!routeError && (
-                  <View style={styles.errorBox}>
-                    <Ionicons name="alert-circle" size={14} color={c.rose} />
-                    <Text style={styles.errorText}>{routeError}</Text>
-                  </View>
+            <TouchableOpacity onPress={handleFindTrains} activeOpacity={0.9} disabled={isRouteSearching}>
+              <LinearGradient colors={['#167960', '#0D5241']} style={styles.primaryBtn}>
+                {isRouteSearching ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>{t.findTrains}</Text>
                 )}
+              </LinearGradient>
+            </TouchableOpacity>
+
+            {!!routeError && (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle" size={14} color={c.rose} />
+                <Text style={styles.errorText}>{routeError}</Text>
               </View>
             )}
+          </View>
+
+          {/* CATEGORY CAROUSEL */}
+          <View style={styles.categoryBar}>
+            <BlurView
+              pointerEvents="none"
+              blurTarget={blurTargetRef}
+              intensity={35}
+              tint="dark"
+              blurMethod="dimezisBlurView"
+              style={styles.categorySurface}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(255, 255, 255, 0.18)', 'rgba(19, 35, 38, 0.3)']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.categoryGlassTint}
+            />
+            <ScrollView
+              ref={categoryScrollRef}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.categoryScroll}
+            >
+              {DYNAMIC_CATEGORIES.map((cat) => {
+                const isCatActive = activeCategory === cat.id;
+                const label = lang === 'hi' ? cat.labelHi : cat.labelEn;
+                const icon = cat.id === 'vande' ? 'train' : cat.icon;
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.categoryPill, isCatActive && styles.categoryPillActive]}
+                    onPress={() => handleCategoryPress(cat)}
+                    activeOpacity={0.8}
+                  >
+                    <MaterialCommunityIcons
+                      name={icon}
+                      size={16}
+                      color={isCatActive ? '#FFFFFF' : '#F5B942'}
+                    />
+                    <Text
+                      style={[styles.categoryLabel, isCatActive && styles.categoryLabelActive]}
+                      numberOfLines={1}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            <TouchableOpacity
+              style={[styles.categoryChevron, styles.categoryChevronLeft]}
+              onPress={() => categoryScrollRef.current?.scrollTo({ x: 0, animated: true })}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name="chevron-back"
+                size={16}
+                color={themeMode === 'dark' ? '#CBD5E1' : c.textMuted}
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.categoryChevron, styles.categoryChevronRight]}
+              onPress={() => categoryScrollRef.current?.scrollTo({ x: 260, animated: true })}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={themeMode === 'dark' ? '#CBD5E1' : c.textMuted}
+              />
+            </TouchableOpacity>
           </View>
 
           {searchMode === 'train' ? (

@@ -19,6 +19,20 @@ const CORS = {
 const RAILCORE_BASE = 'https://ir.railcore.tech/v1';
 const APISH_BASE = 'https://api.api.sh/indian-rail/v1';
 
+// Short-lived cache of REAL upstream responses only — never fabricated data.
+// TTL (90s) is far below the app's 5-minute poll, so every poll still fetches
+// fresh telemetry; this only de-duplicates simultaneous viewers of one train.
+const liveCache = new Map<string, { at: number; value: unknown }>();
+const CACHE_TTL_MS = 90_000;
+
+function remember(key: string, value: unknown) {
+  if (liveCache.size > 100) {
+    const oldest = [...liveCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+    if (oldest) liveCache.delete(oldest[0]);
+  }
+  liveCache.set(key, { at: Date.now(), value });
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -276,12 +290,24 @@ Deno.serve(async (req) => {
     return json({ error: 'INVALID_TRAIN_NUMBER' }, 400);
   }
 
+  const cacheKey = `${number}|${date}`;
+  const cached = liveCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return json({ ...(cached.value as object), cacheHit: true });
+  }
+
   // RailCore first: it returns passing stations with names, times and coords.
   const railCore = await fromRailCore(number, date);
-  if (railCore) return json(railCore);
+  if (railCore) {
+    remember(cacheKey, railCore);
+    return json(railCore);
+  }
 
   const apiSh = await fromApiSh(number, date);
-  if (apiSh) return json(apiSh);
+  if (apiSh) {
+    remember(cacheKey, apiSh);
+    return json(apiSh);
+  }
 
   return json({ error: 'UPSTREAMS_UNAVAILABLE' }, 503);
 });

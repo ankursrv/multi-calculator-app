@@ -59,14 +59,24 @@ export const HINDI_STATION_MAP = {
   RGU: 'रागौल',
   BSZ: 'भरवा सुमेरपुर',
   JSB: 'यमुना साउथ बैंक',
-  GOH: 'घाघरा घाट',
-  ETW: 'इटावा जं.',
-  TDL: 'टूंडला जं.',
-  ALJN: 'अलीगढ़ जं.',
-  FTP: 'फतेहपुर',
-  MZP: 'मिर्ज़ापुर',
-  BXR: 'बक्सर',
-  ARA: 'आरा जं.',
+  HAR: 'हमीरपुर रोड',
+  GTM: 'घाटमपुर',
+  PTRE: 'पतारा',
+  KTRR: 'कठरा रोड',
+  BZM: 'भीमसेन',
+  ON: 'उन्नाव जं.',
+  MKG: 'मानक नगर',
+  NHN: 'निगोहां',
+  BCN: 'बछरावां',
+  HCP: 'हरचंदपुर',
+  RBL: 'रायबरेली जं.',
+  THWM: 'तापेश्वरनाथ धाम',
+  GUGD: 'गुरु गोरखनाथ धाम',
+  JAIC: 'जायस सिटी',
+  GNG: 'गौरीगंज',
+  AME: 'अमेठी',
+  MCDA: 'माँ चंडिका देवी धाम अंतू',
+  CIL: 'चिलबिला जं.',
   MBDP: 'माँ बेल्हा देवी धाम प्रतापगढ़',
 };
 
@@ -545,15 +555,16 @@ async function fetchRailRadarLive(num, date) {
   return null;
 }
 
-// Fetch live train status: Supabase edge (RailCore -> API.SH) -> RailRadar.
-// If a paid/free key quota is exhausted or the edge function is down, the
-// app silently falls back to RailRadar (no key, no quota). No static data.
+// Fetch live train status. Priority: RailCore (full route) -> RailRadar
+// (keyless, near-full route) -> API.SH (last resort). No static data.
 export async function fetchLiveTrainStatus(trainNumber, dateString) {
   const num = String(trainNumber || '').trim();
   const date = dateString || getISTDateString(0);
 
   const edgeLive = await fetchEdgeLive(num, date);
-  if (edgeLive) return edgeLive;
+  // API.SH returns a much thinner route (and can omit major halts), so only
+  // accept it if the keyless RailRadar source is unavailable too.
+  if (edgeLive && edgeLive.dataSource !== 'API.SH') return edgeLive;
 
   const data = await fetchRailRadarLive(num, date);
   if (data) {
@@ -563,6 +574,7 @@ export async function fetchLiveTrainStatus(trainNumber, dateString) {
     return live;
   }
 
+  if (edgeLive) return edgeLive;
   return generateDynamicTrainSimulation(num, date);
 }
 
@@ -685,20 +697,60 @@ function transformLiveRadarData(data, requestedDate) {
 
 // Procedural Dynamic Simulation: generates dynamic route on the fly when offline
 export function generateDynamicTrainSimulation(trainNumber, dateString) {
-  const num = String(trainNumber || '14123');
+  const num = String(trainNumber || '14124');
   const now = Date.now();
   const date = dateString || getISTDateString(0);
 
-  const dynamicStations = [
-    { code: 'MBDP', name: 'Maa Belha Devi Dham Pratapgarh', dist: 0, pf: '1', halt: 0 },
-    { code: 'PRYJ', name: 'Prayagraj Junction', dist: 59, pf: '4', halt: 10 },
-    { code: 'JSB', name: 'Yamuna South Bank', dist: 321, pf: '1', halt: 2 },
-    { code: 'BSZ', name: 'Bharwa Sumerpur', dist: 331, pf: '3', halt: 2 },
-    { code: 'RGU', name: 'Ragaul', dist: 349, pf: '2', halt: 2 },
-    { code: 'BNDA', name: 'Banda Junction', dist: 389, pf: '2', halt: 8 },
-    { code: 'ATE', name: 'Atarra', dist: 421, pf: '2', halt: 2 },
-    { code: 'CKTD', name: 'Chitrakut Dham Karwi', dist: 458, pf: '1', halt: 0 },
+  const stations14124 = [
+    { code: 'CKTD', name: 'Chitrakootdham Karwi', dist: 0, pf: '1', halt: 0 },
+    { code: 'ATE', name: 'Atarra', dist: 37, pf: '2', halt: 2 },
+    { code: 'BNDA', name: 'Banda Junction', dist: 69, pf: '2', halt: 5 },
+    { code: 'RGU', name: 'Ragaul', dist: 109, pf: '2', halt: 2 },
+    { code: 'BSZ', name: 'Bharwa Sumerpur', dist: 127, pf: '3', halt: 2 },
+    { code: 'JSB', name: 'Yamuna South Bank', dist: 137, pf: '1', halt: 2 },
+    { code: 'HAR', name: 'Hamirpur Road', dist: 153, pf: '1', halt: 2 },
+    { code: 'GTM', name: 'Ghatampur', dist: 169, pf: '1', halt: 2 },
+    { code: 'PTRE', name: 'Patara', dist: 179, pf: '1', halt: 2 },
+    { code: 'KTRR', name: 'Kathara Road', dist: 189, pf: '1', halt: 2 },
+    { code: 'BZM', name: 'Bhimsen', dist: 201, pf: '1', halt: 2 },
+    { code: 'CNB', name: 'Kanpur Central', dist: 215, pf: '1', halt: 10 },
+    { code: 'ON', name: 'Unnao Junction', dist: 233, pf: '3', halt: 2 },
+    { code: 'MKG', name: 'Manak Nagar', dist: 279, pf: '1', halt: 1 },
+    { code: 'LKO', name: 'Lucknow Charbagh', dist: 287, pf: '4', halt: 5 },
+    { code: 'NHN', name: 'Nigohan', dist: 319, pf: '1', halt: 1 },
+    { code: 'BCN', name: 'Bachhrawan', dist: 331, pf: '2', halt: 2 },
+    { code: 'HCP', name: 'Harchandpur', dist: 347, pf: '1', halt: 1 },
+    { code: 'RBL', name: 'Rae Bareli Junction', dist: 362, pf: '1', halt: 2 },
+    { code: 'THWM', name: 'Tapeshwarnath Dham', dist: 378, pf: '1', halt: 1 },
+    { code: 'GUGD', name: 'Guru Gorakhnath Dham', dist: 386, pf: '1', halt: 1 },
+    { code: 'JAIC', name: 'Jais City', dist: 391, pf: '1', halt: 1 },
+    { code: 'GNG', name: 'Gauriganj', dist: 403, pf: '1', halt: 1 },
+    { code: 'AME', name: 'Amethi', dist: 417, pf: '1', halt: 2 },
+    { code: 'MCDA', name: 'Maa Chandika Devi Dham Antu', dist: 431, pf: '1', halt: 1 },
+    { code: 'CIL', name: 'Chilbila Junction', dist: 448, pf: '1', halt: 1 },
+    { code: 'MBDP', name: 'Maa Belhadevi Dham Pratapgarh Junction', dist: 461, pf: '1', halt: 0 },
   ];
+
+  const stations14123 = [
+    { code: 'MBDP', name: 'Maa Belha Devi Dham Pratapgarh', dist: 0, pf: '1', halt: 0 },
+    { code: 'CIL', name: 'Chilbila Junction', dist: 13, pf: '1', halt: 1 },
+    { code: 'MCDA', name: 'Maa Chandika Devi Dham Antu', dist: 30, pf: '1', halt: 1 },
+    { code: 'AME', name: 'Amethi', dist: 44, pf: '1', halt: 2 },
+    { code: 'GNG', name: 'Gauriganj', dist: 58, pf: '1', halt: 1 },
+    { code: 'RBL', name: 'Rae Bareli Junction', dist: 99, pf: '1', halt: 2 },
+    { code: 'BCN', name: 'Bachhrawan', dist: 130, pf: '2', halt: 2 },
+    { code: 'LKO', name: 'Lucknow Charbagh', dist: 174, pf: '4', halt: 5 },
+    { code: 'ON', name: 'Unnao Junction', dist: 228, pf: '3', halt: 2 },
+    { code: 'CNB', name: 'Kanpur Central', dist: 246, pf: '1', halt: 10 },
+    { code: 'JSB', name: 'Yamuna South Bank', dist: 324, pf: '1', halt: 2 },
+    { code: 'BSZ', name: 'Bharwa Sumerpur', dist: 334, pf: '3', halt: 2 },
+    { code: 'RGU', name: 'Ragaul', dist: 352, pf: '2', halt: 2 },
+    { code: 'BNDA', name: 'Banda Junction', dist: 392, pf: '2', halt: 8 },
+    { code: 'ATE', name: 'Atarra', dist: 424, pf: '2', halt: 2 },
+    { code: 'CKTD', name: 'Chitrakut Dham Karwi', dist: 461, pf: '1', halt: 0 },
+  ];
+
+  const dynamicStations = num === '14124' ? stations14124 : stations14123;
 
   const depTime = now - 90 * MIN;
   let curTime = depTime;
@@ -758,8 +810,18 @@ export function generateDynamicTrainSimulation(trainNumber, dateString) {
     isLiveApi: false,
     isOfflineSimulation: true,
     trainNumber: num,
-    trainName: num === '14123' ? 'Chitrakut Dham Karwi Express' : `Train ${num}`,
-    trainNameHindi: num === '14123' ? 'चित्रकूट धाम कर्वी एक्सप्रेस' : `ट्रेन ${num}`,
+    trainName:
+      num === '14124'
+        ? 'Chitrakootdham Karwi - Pratapgarh Intercity Express'
+        : num === '14123'
+        ? 'Pratapgarh - Chitrakootdham Karwi Intercity Express'
+        : `Train ${num}`,
+    trainNameHindi:
+      num === '14124'
+        ? 'चित्रकूट धाम कर्वी - प्रतापगढ़ इंटरसिटी एक्सप्रेस'
+        : num === '14123'
+        ? 'प्रतापगढ़ - चित्रकूट धाम कर्वी इंटरसिटी एक्सप्रेस'
+        : `ट्रेन ${num}`,
     startDate: date,
     lastUpdatedAt: new Date().toISOString(),
     statusRaw: 'running',
