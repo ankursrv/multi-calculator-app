@@ -18,6 +18,7 @@ import FdCardGlow from '../components/FdCardGlow';
 import KhataCardGlow from '../components/KhataCardGlow';
 import GoldRateCardGlow from '../components/GoldRateCardGlow';
 import TyohaarCardGlow from '../components/TyohaarCardGlow';
+import StockMarketCardGlow from '../components/StockMarketCardGlow';
 import ProfileMenuModal from '../components/ProfileMenuModal';
 import LoginModal from '../components/LoginModal';
 import EditProfileModal from '../components/EditProfileModal';
@@ -379,6 +380,49 @@ export default function HomeScreen({ onSelectScreen }) {
                 name="chevron-forward"
                 size={26}
                 color="#FDBA74"
+                style={{ marginLeft: 8 }}
+              />
+            </LinearGradient>
+          </TouchableOpacity>
+
+          {/* AI Stock Market — NSE / BSE Analysis & Risk Planner */}
+          <TouchableOpacity
+            style={styles.stockCardWrapper}
+            onPress={() => onSelectScreen('stock')}
+            activeOpacity={0.85}
+          >
+            <LinearGradient
+              colors={['#0B1220', '#0D2626', '#063B31']}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0, y: 0.1 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.stockCardGradient}
+            >
+              <StockMarketCardGlow />
+
+              <LinearGradient
+                colors={['#34D399', '#0D9488']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0.2, y: 1 }}
+                style={styles.stockIconBox}
+              >
+                <MaterialCommunityIcons name="chart-line" size={30} color="#FFFFFF" />
+              </LinearGradient>
+
+              <View style={styles.stockCardBody}>
+                <Text style={styles.stockCardTitle}>Stock Market</Text>
+                <Text style={styles.stockCardDescHindi} numberOfLines={1}>
+                  NSE &amp; BSE AI स्टॉक विश्लेषण · BUY/SELL/WAIT सिग्नल
+                </Text>
+                <Text style={styles.stockCardDescEng} numberOfLines={1}>
+                  NIFTY, SENSEX, Scanner, Target/SL &amp; Position Sizing
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={26}
+                color="#34D399"
                 style={{ marginLeft: 8 }}
               />
             </LinearGradient>
@@ -896,6 +940,63 @@ const styles = StyleSheet.create({
   calendarCardDescEng: {
     fontSize: 11,
     color: '#FDBA74',
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  stockCardWrapper: {
+    borderRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 0,
+    elevation: 0,
+    shadowColor: 'transparent',
+    shadowOpacity: 0,
+  },
+  stockCardGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    minHeight: 88,
+    maxHeight: 104,
+    position: 'relative',
+    overflow: 'hidden',
+    ...(Platform.OS === 'web' && {
+      backgroundImage:
+        'radial-gradient(ellipse at 100% 100%, rgba(16, 185, 129, 0.38) 0%, rgba(6, 182, 212, 0) 55%), linear-gradient(115deg, #0B1220 0%, #0D2626 55%, #063B31 100%)',
+    }),
+  },
+  stockIconBox: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  stockCardBody: {
+    flex: 1,
+  },
+  stockCardTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+    marginBottom: 6,
+  },
+  stockCardDescHindi: {
+    fontSize: 12.5,
+    color: '#F8FAFC',
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  stockCardDescEng: {
+    fontSize: 11,
+    color: '#34D399',
     fontWeight: '600',
     marginTop: 3,
   },

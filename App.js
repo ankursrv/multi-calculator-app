@@ -35,6 +35,7 @@ import KharchaTrackerScreen from './src/screens/KharchaTrackerScreen';
 import FdCalculator from './src/screens/FdCalculator';
 import GoldRateScreen from './src/screens/GoldRateScreen';
 import TyohaarCalendarScreen from './src/screens/TyohaarCalendarScreen';
+import StockMarketScreen from './src/screens/StockMarketScreen';
 
 // Global Web Style to remove focus-visible outlines from all input boxes
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -149,11 +150,10 @@ function MainApp() {
       // Stop any in-flight animation so rapid taps never stack/glitch transitions
       if (transitionRef.current) transitionRef.current.stop();
 
-      // Back must feel instant: start nearly visible with a short travel.
-      // Forward navigation keeps the fuller 220ms entrance.
-      const duration = isBack ? 140 : 220;
-      fadeAnim.setValue(isBack ? 0.88 : 0);
-      slideAnim.setValue(isBack ? -6 : 14);
+      // Match Hamburger drawer smooth horizontal cubic slide animation
+      const duration = isBack ? 240 : 300;
+      fadeAnim.setValue(isBack ? 0.85 : 0);
+      slideAnim.setValue(isBack ? 24 : -Math.min(120, Math.round(screenWidth * 0.28)));
 
       transitionRef.current = Animated.parallel([
         Animated.timing(fadeAnim, {
@@ -165,7 +165,7 @@ function MainApp() {
         Animated.timing(slideAnim, {
           toValue: 0,
           duration,
-          easing: Easing.out(Easing.quad),
+          easing: Easing.out(Easing.cubic),
           isInteraction: false,
           useNativeDriver: true,
         }),
@@ -292,7 +292,7 @@ function MainApp() {
             styles.contentContainer,
             {
               opacity: fadeAnim,
-              transform: [{ translateY: slideAnim }],
+              transform: [{ translateX: slideAnim }],
             },
           ]}
         >
@@ -338,6 +338,10 @@ function MainApp() {
 
           {currentScreen === 'calendar' && (
           <TyohaarCalendarScreen onBack={() => goBack()} />
+          )}
+
+          {currentScreen === 'stock' && (
+          <StockMarketScreen onBack={() => goBack()} />
           )}
         </Animated.View>
 

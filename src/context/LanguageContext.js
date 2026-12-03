@@ -57,8 +57,11 @@ export const TRANSLATIONS = {
   'Loan & EMI': { en: 'Loan & EMI', hi: 'लोन और ईएमआई' },
   'Discount & GST': { en: 'Discount & GST', hi: 'छूट और जीएसटी' },
   'Unit Converter': { en: 'Unit Converter', hi: 'यूनिट कन्वर्टर' },
+  'Stock Market': { en: 'Stock Market', hi: 'स्टॉक मार्केट AI' },
 
   // ── Screen subtitles ───────────────────────────────────
+  'NSE & BSE · AI Analysis & Risk Planner':
+    { en: 'NSE & BSE · AI Analysis & Risk Planner', hi: 'NSE & BSE · AI विश्लेषण और जोखिम प्लानर' },
   'Quick & Accurate Maths': { en: 'Quick & Accurate Maths', hi: 'तेज़ और सटीक गणित' },
   'सामान का भाव - वजन और मूल्य कैलकुलेटर':
     { en: 'Item price · weight & value calculator', hi: 'सामान का भाव - वजन और मूल्य कैलकुलेटर' },
