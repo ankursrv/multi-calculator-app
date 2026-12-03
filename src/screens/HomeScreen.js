@@ -19,6 +19,7 @@ import KhataCardGlow from '../components/KhataCardGlow';
 import GoldRateCardGlow from '../components/GoldRateCardGlow';
 import TyohaarCardGlow from '../components/TyohaarCardGlow';
 import TrainCardGlow from '../components/TrainCardGlow';
+import DreamstimeTrainIcon from '../components/DreamstimeTrainIcon';
 import ProfileMenuModal from '../components/ProfileMenuModal';
 import LoginModal from '../components/LoginModal';
 import EditProfileModal from '../components/EditProfileModal';
@@ -352,12 +353,12 @@ export default function HomeScreen({ onSelectScreen }) {
               <TrainCardGlow />
 
               <LinearGradient
-                colors={['#38BDF8', '#2563EB']}
+                colors={['#1E293B', '#0F172A']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 0.2, y: 1 }}
                 style={styles.trainIconBox}
               >
-                <MaterialCommunityIcons name="train" size={30} color="#FFFFFF" />
+                <DreamstimeTrainIcon size={34} primaryColor="#38BDF8" stripeColor="#F59E0B" />
               </LinearGradient>
 
               <View style={styles.trainCardBody}>

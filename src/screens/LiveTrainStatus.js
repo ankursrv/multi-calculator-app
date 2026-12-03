@@ -17,16 +17,15 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView, BlurTargetView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
-import Svg, {
-  Path,
-  Circle,
-  Defs,
-  LinearGradient as SvgLinearGradient,
-  Stop,
-} from 'react-native-svg';
-import { MaterialCommunityIcons, Ionicons, FontAwesome5 } from '@expo/vector-icons';
+import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import CrossingTrainAlert from '../components/CrossingTrainAlert';
+import DreamstimeTrainIcon from '../components/DreamstimeTrainIcon';
+import TrainDatePickerModal from '../components/TrainDatePickerModal';
+import CartoonTrainCoach from '../components/CartoonTrainCoach';
+import RetroSteamTrainLoader from '../components/RetroSteamTrainLoader';
+import CoachVectorIcon from '../components/CoachVectorIcon';
+import RailwayTrackLine from '../components/RailwayTrackLine';
 import {
   DYNAMIC_CATEGORIES,
   searchTrainsOnlineOrOffline,
@@ -34,10 +33,10 @@ import {
   fetchTrainsBetween,
   formatJourneyDuration,
   fetchDynamicTrendingTrains,
+  fetchCategoryTrains,
   fetchLiveTrainStatus,
   findCrossingTrains,
   getISTDateString,
-  getISTDateLabel,
 } from '../lib/trainData';
 
 const RECENT_SEARCHES_KEY = '@recent_train_searches_dynamic_v3';
@@ -134,11 +133,9 @@ const STRINGS = {
     spotTitle: 'Spot Any Train',
     spotSub: 'Search by name (e.g. Chitrakoot) or number (e.g. 14123)',
     realtimeTitle: 'Real-Time Train Status',
-    realtimeSub: 'Search by number (e.g., 14123)',
+    realtimeSub: 'Enter train number or station for live status',
     fromStationLabel: 'From Station',
     toStationLabel: 'To Station',
-    fromStationPlaceholder: 'Enter source station...',
-    toStationPlaceholder: 'Enter destination station...',
     trainSearchPlaceholder: 'Train No. / Train Name',
     findTrains: 'Find Trains',
     searchPlaceholder: 'Enter train name or number...',
@@ -147,12 +144,14 @@ const STRINGS = {
     recentSearches: 'Recent Searches',
     clear: 'Clear',
     matchingTrains: 'Matching Trains',
+    trendingTrains: 'Trending Trains',
     liveActiveTrains: 'Live Active Trains',
     noTrainFound: 'No Train Found',
     checkQuery: 'Check name or number, or tap below to check direct status:',
     viewDirectStatus: (q) => `Check Live Status for "${q}"`,
     viewStatus: 'View Status',
     tapLive: 'Tap for live telemetry',
+    trackLabel: 'TRACK',
     liveCockpit: 'Live cockpit',
     horn: 'HORN',
     onTime: 'On Time',
@@ -165,11 +164,9 @@ const STRINGS = {
     yesterday: 'Yesterday',
     today: 'Today',
     tomorrow: 'Tomorrow',
-    majorHalts: (c) => `Major Stops (${c})`,
-    allStations: (c) => `All Stations (${c})`,
     showIntermediate: (n) => `View ${n} passing station${n > 1 ? 's' : ''}`,
     hideIntermediate: (n) => `Hide ${n} passing station${n > 1 ? 's' : ''}`,
-    coachOrder: 'Coach Layout',
+    coachOrder: 'Coach',
     engine: 'ENGINE',
     trackJourney: 'Railway Track Journey',
     trainIsHere: 'Train is here',
@@ -254,11 +251,9 @@ const STRINGS = {
     spotTitle: 'ट्रेन खोजें',
     spotSub: 'ट्रेन का नाम (उदा. चित्रकूट) या नंबर (उदा. 14123) डालें',
     realtimeTitle: 'लाइव ट्रेन स्थिति',
-    realtimeSub: 'नंबर से खोजें (जैसे 14123)',
+    realtimeSub: 'लाइव स्थिति के लिए ट्रेन नंबर डालें',
     fromStationLabel: 'प्रस्थान स्टेशन',
     toStationLabel: 'गंतव्य स्टेशन',
-    fromStationPlaceholder: 'स्रोत स्टेशन दर्ज करें...',
-    toStationPlaceholder: 'गंतव्य स्टेशन दर्ज करें...',
     trainSearchPlaceholder: 'ट्रेन नंबर / नाम',
     findTrains: 'ट्रेनें खोजें',
     searchPlaceholder: 'ट्रेन का नाम या नंबर डालें...',
@@ -267,12 +262,14 @@ const STRINGS = {
     recentSearches: 'हाल की खोजें',
     clear: 'हटाएं',
     matchingTrains: 'मिली हुई ट्रेनें',
+    trendingTrains: 'लोकप्रिय ट्रेनें',
     liveActiveTrains: 'सक्रिय ट्रेनें',
     noTrainFound: 'कोई ट्रेन नहीं मिली',
     checkQuery: 'नाम या नंबर जांचें, या नीचे से सीधा लाइव स्थिति देखें:',
     viewDirectStatus: (q) => `ट्रेन "${q}" का लाइव स्टेटस देखें`,
     viewStatus: 'स्थिति देखें',
     tapLive: 'लाइव टेलीमेट्री देखें',
+    trackLabel: 'ट्रैक करें',
     liveCockpit: 'लाइव कॉकपिट',
     horn: 'हॉर्न',
     onTime: 'समय पर',
@@ -285,8 +282,6 @@ const STRINGS = {
     yesterday: 'कल',
     today: 'आज',
     tomorrow: 'कल',
-    majorHalts: (c) => `प्रमुख ठहराव (${c})`,
-    allStations: (c) => `सभी स्टेशन (${c})`,
     showIntermediate: (n) => `${n} बीच के स्टेशन देखें`,
     hideIntermediate: (n) => `${n} बीच के स्टेशन छिपाएँ`,
     coachOrder: 'कोच क्रम',
@@ -299,8 +294,8 @@ const STRINGS = {
       'ऑफ़लाइन डेमो — लाइव फ़ीड उपलब्ध नहीं। यहाँ दिए गए समय, प्लेटफ़ॉर्म, गति और कोच नमूना डेटा हैं।',
     crossingTrains: (c) => `${c} क्रॉसिंग ट्रेनें`,
     crossingSub: 'विपरीत दिशा की ट्रेनें जो इस समय आपके सेक्शन में हैं',
-    syncingTelemetry: 'लाइव टेलीमेट्री जोड़ी जा रही है...',
-    connectingSignal: 'सिग्नल से संपर्क हो रहा है...',
+    syncingTelemetry: 'लाइव रेलवे फ़ीड से ट्रेन की ताज़ा लोकेशन, रनिंग स्थिति और समय प्राप्त किया जा रहा है...',
+    connectingSignal: 'लाइव ट्रेन ट्रैकिंग से कनेक्ट हो रहे हैं...',
     kmMilestone: (km) => `${km} किमी`,
     sch: 'निर्धारित',
     speedLabel: 'स्पीड',
@@ -432,10 +427,17 @@ function createStyles(c, drawerWidth) {
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingTop: 6,
-      paddingBottom: 8,
+      paddingHorizontal: 14,
+      paddingTop: 8,
+      paddingBottom: 11,
       gap: 8,
+      backgroundColor: c.bg,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 5 },
+      shadowOpacity: 0.35,
+      shadowRadius: 10,
+      elevation: 8,
+      zIndex: 10,
     },
     headerIconBtn: {
       width: 38,
@@ -512,14 +514,6 @@ function createStyles(c, drawerWidth) {
       ...StyleSheet.absoluteFillObject,
       borderRadius: 24,
     },
-    heroHighlight: {
-      position: 'absolute',
-      top: 0,
-      left: 20,
-      right: 20,
-      height: 1,
-      backgroundColor: 'rgba(255, 255, 255, 0.45)',
-    },
     heroGlow: {
       position: 'absolute',
       width: 200,
@@ -574,9 +568,10 @@ function createStyles(c, drawerWidth) {
       marginBottom: 8,
     },
     stationField: {
+      position: 'relative',
       paddingHorizontal: 13,
       paddingVertical: 7,
-      minHeight: 52,
+      minHeight: 58,
       justifyContent: 'center',
     },
     stationFieldTop: {
@@ -640,13 +635,13 @@ function createStyles(c, drawerWidth) {
       flexDirection: 'row',
       alignItems: 'center',
       borderRadius: 22,
-      paddingVertical: 8,
-      paddingHorizontal: 18,
+      height: 52,
+      paddingHorizontal: 0,
       marginTop: 14,
       marginBottom: 16,
-      backgroundColor: 'transparent',
+      backgroundColor: c.glassSoft,
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.14)',
+      borderColor: c.border,
       ...cardShadow,
     },
     categorySurface: {
@@ -659,30 +654,52 @@ function createStyles(c, drawerWidth) {
     },
     categoryChevron: {
       position: 'absolute',
-      zIndex: 3,
-      elevation: 3,
-      top: '50%',
-      marginTop: -16,
+      top: 9,
       width: 32,
       height: 32,
       borderRadius: 16,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: 'rgba(25, 40, 45, 0.9)',
+      backgroundColor: isDark ? 'rgba(8, 22, 24, 0.92)' : 'rgba(255, 255, 255, 0.92)',
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.18)',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.10)',
+      zIndex: 6,
     },
     categoryChevronLeft: {
-      left: -12,
+      left: 5,
     },
     categoryChevronRight: {
-      right: -12,
+      right: 5,
+    },
+    categoryViewport: {
+      flex: 1,
+      height: '100%',
+      marginLeft: 38,
+      marginRight: 38,
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    categoryScrollView: {
+      flexGrow: 0,
+      flexShrink: 1,
+    },
+    categoryEdgeFade: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      width: 32,
+      zIndex: 4,
+    },
+    categoryEdgeFadeLeft: {
+      left: 0,
+    },
+    categoryEdgeFadeRight: {
+      right: 0,
     },
     categoryScroll: {
-      flex: 1,
       gap: 8,
-      paddingLeft: 28,
-      paddingRight: 28,
+      paddingHorizontal: 8,
+      alignItems: 'center',
     },
     categoryPill: {
       flexDirection: 'row',
@@ -741,17 +758,21 @@ function createStyles(c, drawerWidth) {
       flex: 1,
       paddingRight: 44,
     },
-    routeFieldLabel: {
-      fontSize: 11,
-      fontWeight: '700',
+    stationFloatingLabel: {
+      position: 'absolute',
+      left: 13,
+      top: 19,
       color: '#94A3B8',
+      fontWeight: '700',
+      lineHeight: 20,
     },
     routeFieldInput: {
       color: '#F8FAFC',
       fontSize: 14,
       fontWeight: '600',
-      paddingVertical: 2,
-      marginTop: 2,
+      paddingTop: 18,
+      paddingBottom: 0,
+      marginTop: 0,
     },
     dateRow: {
       flexDirection: 'row',
@@ -1290,10 +1311,17 @@ function createStyles(c, drawerWidth) {
     detailHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingTop: 6,
-      paddingBottom: 8,
+      paddingHorizontal: 14,
+      paddingTop: 8,
+      paddingBottom: 11,
       gap: 8,
+      backgroundColor: c.bg,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 5 },
+      shadowOpacity: 0.35,
+      shadowRadius: 10,
+      elevation: 8,
+      zIndex: 10,
     },
     detailTitleWrap: {
       flex: 1,
@@ -1328,41 +1356,42 @@ function createStyles(c, drawerWidth) {
       marginTop: 3,
     },
 
-    dateTabs: {
+    topActionRow: {
       flexDirection: 'row',
       gap: 8,
       marginTop: 4,
       marginBottom: 12,
     },
-    dateTab: {
+    actionPillBtn: {
       flex: 1,
+      flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 8,
-      borderRadius: 12,
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+      borderRadius: 14,
+      backgroundColor: c.glassStrong,
       borderWidth: 1,
       borderColor: c.border,
-      backgroundColor: c.glass,
+      shadowColor: c.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.18,
+      shadowRadius: 4,
+      elevation: 2,
     },
-    dateTabActive: {
+    actionPillActive: {
       backgroundColor: c.emerald,
       borderColor: c.emerald,
     },
-    dateTabTitle: {
-      fontSize: 10.5,
-      fontWeight: '800',
-      color: c.textMuted,
+    actionPillText: {
+      fontSize: 12,
+      fontWeight: '700',
+      letterSpacing: 0.2,
+      color: c.text,
     },
-    dateTabTitleActive: {
+    actionPillTextActive: {
       color: c.onEmerald,
-    },
-    dateTabSub: {
-      fontSize: 8.5,
-      color: c.textDim,
-      marginTop: 1,
-    },
-    dateTabSubActive: {
-      color: c.onEmerald,
-      opacity: 0.8,
     },
 
     // LIVE HUD ----------------------------------------------------------
@@ -1383,27 +1412,28 @@ function createStyles(c, drawerWidth) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
       borderRadius: 20,
       backgroundColor: c.emeraldSoft,
     },
     hudLiveDot: {
-      width: 5,
-      height: 5,
+      width: 6,
+      height: 6,
       borderRadius: 3,
       backgroundColor: c.emerald,
     },
     hudLiveText: {
-      fontSize: 8.5,
-      fontWeight: '800',
+      fontSize: 10,
+      fontWeight: '700',
       color: c.emerald,
-      letterSpacing: 1,
-      textTransform: 'uppercase',
+      letterSpacing: 0.5,
     },
     delayChip: {
-      paddingHorizontal: 9,
-      paddingVertical: 4,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
       borderRadius: 20,
       borderWidth: 1,
     },
@@ -1420,7 +1450,7 @@ function createStyles(c, drawerWidth) {
       borderColor: c.roseBorder,
     },
     delayText: {
-      fontSize: 8.5,
+      fontSize: 11,
       fontWeight: '800',
       letterSpacing: 0.4,
     },
@@ -1433,114 +1463,34 @@ function createStyles(c, drawerWidth) {
     delayLateText: {
       color: c.rose,
     },
-    hudMain: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginTop: 14,
-    },
-    speedBlock: {
-      flex: 1,
-    },
-    speedValueRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-    },
-    speedValue: {
-      fontSize: 46,
-      fontWeight: '800',
-      color: c.text,
-      letterSpacing: -2,
-    },
-    speedUnit: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: c.textDim,
-      marginLeft: 5,
-      marginBottom: 9,
-    },
-    speedCaption: {
-      fontSize: 8.5,
-      fontWeight: '800',
-      color: c.textDim,
-      letterSpacing: 1.3,
-      textTransform: 'uppercase',
-      marginTop: -2,
-    },
-    speedTrack: {
-      height: 5,
-      borderRadius: 3,
-      backgroundColor: c.railTrack,
-      overflow: 'hidden',
-      marginTop: 10,
-      width: '92%',
-    },
-    speedTrackFill: {
-      height: 5,
-      borderRadius: 3,
-      backgroundColor: c.emerald,
-    },
-    speedStation: {
-      fontSize: 9.5,
-      color: c.textMuted,
-      marginTop: 8,
-    },
-    gaugeBox: {
-      width: 118,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    gaugeLabel: {
-      fontSize: 7.5,
-      fontWeight: '800',
-      letterSpacing: 1.1,
-      color: c.textDim,
-      marginTop: -8,
-    },
     hudStatusRow: {
       flexDirection: 'row',
       alignItems: 'center',
       marginTop: 14,
       backgroundColor: c.glassSoft,
-      borderRadius: 14,
-      padding: 10,
+      borderRadius: 16,
+      padding: 12,
     },
     hudStatusIcon: {
-      width: 28,
-      height: 28,
-      borderRadius: 9,
+      width: 32,
+      height: 32,
+      borderRadius: 10,
       backgroundColor: c.emeraldSoft,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: 9,
+      marginRight: 10,
     },
     hudHeadline: {
-      fontSize: 11,
+      fontSize: 14,
       fontWeight: '800',
       color: c.text,
-      lineHeight: 15,
+      lineHeight: 18,
     },
     hudSub: {
-      fontSize: 9,
-      color: c.textDim,
-      marginTop: 2,
-    },
-    hornBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      borderRadius: 20,
-      backgroundColor: c.amberSoft,
-      borderWidth: 1,
-      borderColor: c.amberBorder,
-      marginLeft: 8,
-    },
-    hornText: {
-      fontSize: 8,
-      fontWeight: '800',
-      color: c.amber,
-      letterSpacing: 0.5,
+      fontSize: 11,
+      color: c.textMuted,
+      marginTop: 3,
+      lineHeight: 15,
     },
     progressWrap: {
       marginTop: 14,
@@ -1559,14 +1509,22 @@ function createStyles(c, drawerWidth) {
     },
     progressTrain: {
       position: 'absolute',
-      top: -6,
-      width: 18,
-      height: 18,
-      borderRadius: 9,
-      backgroundColor: c.emerald,
+      top: -9,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
       alignItems: 'center',
       justifyContent: 'center',
-      marginLeft: -9,
+      marginLeft: -12,
+      zIndex: 5,
+    },
+    progressTrainPulse: {
+      position: 'absolute',
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: c.amber,
+      opacity: 0.38,
     },
     progressLabels: {
       flexDirection: 'row',
@@ -1587,38 +1545,11 @@ function createStyles(c, drawerWidth) {
       marginTop: 14,
       marginBottom: 12,
     },
-    filterSegment: {
-      flexDirection: 'row',
-      backgroundColor: c.inputBg,
-      borderRadius: 12,
-      padding: 3,
-      borderWidth: 1,
-      borderColor: c.border,
-      flex: 1,
-    },
-    filterPill: {
-      flex: 1,
-      paddingVertical: 7,
-      alignItems: 'center',
-      borderRadius: 9,
-    },
-    filterPillActive: {
-      backgroundColor: c.emerald,
-    },
-    filterText: {
-      fontSize: 9.5,
-      fontWeight: '700',
-      color: c.textMuted,
-    },
-    filterTextActive: {
-      color: c.onEmerald,
-      fontWeight: '800',
-    },
     coachChip: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      marginLeft: 8,
+      marginLeft: 'auto',
       paddingHorizontal: 10,
       paddingVertical: 7,
       borderRadius: 12,
@@ -1878,8 +1809,9 @@ function createStyles(c, drawerWidth) {
       textTransform: 'uppercase',
     },
     stationRailCol: {
-      width: 26,
+      width: 34,
       alignItems: 'center',
+      marginRight: 10,
     },
     stationRailSegment: {
       width: 2,
@@ -1893,9 +1825,9 @@ function createStyles(c, drawerWidth) {
       backgroundColor: c.railDone,
     },
     stationNode: {
-      width: 16,
-      height: 16,
-      borderRadius: 8,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
       borderWidth: 2,
       borderColor: c.railTrack,
       backgroundColor: c.bgTop,
@@ -1908,8 +1840,13 @@ function createStyles(c, drawerWidth) {
       borderColor: c.emerald,
     },
     stationNodeCurrent: {
-      backgroundColor: c.emerald,
-      borderColor: c.emerald,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: 'transparent',
+      borderColor: 'transparent',
+      borderWidth: 0,
+      zIndex: 2,
     },
     stationNodeCore: {
       width: 4,
@@ -1919,11 +1856,32 @@ function createStyles(c, drawerWidth) {
     },
     stationNodePulse: {
       position: 'absolute',
-      width: 16,
-      height: 16,
-      borderRadius: 8,
-      backgroundColor: c.emerald,
-      opacity: 0.32,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: c.amber,
+      opacity: 0.38,
+    },
+
+    platformWarningBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'rgba(245, 158, 11, 0.08)',
+      borderColor: 'rgba(245, 158, 11, 0.28)',
+      borderWidth: 1,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      marginHorizontal: 12,
+      marginTop: 12,
+      marginBottom: 8,
+    },
+    platformWarningText: {
+      flex: 1,
+      fontSize: 11,
+      fontWeight: '600',
+      color: c.amber,
+      lineHeight: 15,
     },
 
     liveLoading: {
@@ -2325,7 +2283,7 @@ function CommandDrawer({
               colors={[c.emerald, c.emeraldDeep]}
               style={styles.drawerBrandIcon}
             >
-              <MaterialCommunityIcons name="train-car" size={21} color={c.onEmerald} />
+              <DreamstimeTrainIcon size={24} primaryColor="#F8FAFC" stripeColor="#FEF08A" />
             </LinearGradient>
             <View style={styles.drawerBrandTextWrap}>
               <Text style={styles.drawerBrandTitle}>
@@ -2526,43 +2484,21 @@ function CommandDrawer({
 // LIVE TELEMETRY HUD
 // =========================================================================
 function TelemetryHud({
-  speed = 0,
   delayMin = 0,
   statusHeadline = '',
   statusSub = '',
-  onHonk,
-  hornTrigger = 0,
   lang = 'en',
   currentStationName = '',
   progress = 0,
   hasProgress = false,
-  speedBasis = '',
   isSimulated = false,
+  originName = '',
+  destName = '',
+  pulseAnim,
   styles,
   c,
 }) {
   const t = STRINGS[lang] || STRINGS.en;
-  const ratio = Math.min(1, Math.max(0, speed / 150));
-  const arcLength = Math.PI * 46;
-  const filled = arcLength * ratio;
-
-  // Playful horn shake, kept from the previous cockpit HUD
-  const [hornAnim] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (hornTrigger > 0) {
-      Animated.sequence([
-        Animated.timing(hornAnim, { toValue: 1, duration: 110, useNativeDriver: true }),
-        Animated.timing(hornAnim, { toValue: -1, duration: 110, useNativeDriver: true }),
-        Animated.timing(hornAnim, { toValue: 1, duration: 110, useNativeDriver: true }),
-        Animated.timing(hornAnim, { toValue: 0, duration: 110, useNativeDriver: true }),
-      ]).start();
-    }
-  }, [hornTrigger, hornAnim]);
-
-  const hornRotate = hornAnim.interpolate({
-    inputRange: [-1, 0, 1],
-    outputRange: ['-14deg', '0deg', '14deg'],
-  });
 
   const delayText =
     delayMin === 0 ? t.onTime : delayMin > 0 ? t.lateBy(delayMin) : t.earlyBy(Math.abs(delayMin));
@@ -2578,87 +2514,44 @@ function TelemetryHud({
 
   return (
     <LinearGradient colors={c.hudGradient} style={styles.hudCard}>
+      {/* Punctuality Status & Signal Source Header */}
       <View style={styles.hudTopRow}>
         <View style={styles.hudLivePill}>
           <View style={[styles.hudLiveDot, isSimulated && styles.demoLiveDot]} />
           <Text style={[styles.hudLiveText, isSimulated && styles.demoBannerText]}>
-            {isSimulated ? t.demoCockpit : t.liveCockpit}
+            {isSimulated
+              ? (lang === 'hi' ? 'ऑफ़लाइन टाइमटेबल' : 'Offline Timetable')
+              : (lang === 'hi' ? 'लाइव सिग्नल ट्रैकिंग' : 'Live Signal Tracking')}
           </Text>
         </View>
+
         <View style={[styles.delayChip, delayChipStyle]}>
+          <Ionicons
+            name={delayMin === 0 ? 'checkmark-circle' : 'time'}
+            size={13}
+            color={delayTone === 'late' ? c.rose : delayTone === 'warn' ? c.amber : c.emerald}
+            style={{ marginRight: 4 }}
+          />
           <Text style={[styles.delayText, delayTextStyle]}>{delayText}</Text>
         </View>
       </View>
 
-      <View style={styles.hudMain}>
-        <View style={styles.speedBlock}>
-          <View style={styles.speedValueRow}>
-            <Text style={styles.speedValue}>{Math.round(speed)}</Text>
-            <Text style={styles.speedUnit}>
-              {speedBasis === 'estimated' ? 'km/h est.' : 'km/h'}
-            </Text>
-          </View>
-          <Text style={styles.speedCaption}>{t.speedLabel}</Text>
-          <View style={styles.speedTrack}>
-            <View style={[styles.speedTrackFill, { width: `${Math.round(ratio * 100)}%` }]} />
-          </View>
-          {!!currentStationName && (
-            <Text style={styles.speedStation} numberOfLines={1}>
-              ● {currentStationName}
-            </Text>
-          )}
-        </View>
-
-        <View style={styles.gaugeBox}>
-          <Svg width={118} height={72} viewBox="0 0 120 72">
-            <Defs>
-              <SvgLinearGradient id="gaugeArc" x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0%" stopColor={c.emerald} />
-                <Stop offset="60%" stopColor={c.amber} />
-                <Stop offset="100%" stopColor={c.rose} />
-              </SvgLinearGradient>
-            </Defs>
-            <Path
-              d="M 14 62 A 46 46 0 0 1 106 62"
-              stroke={c.railTrack}
-              strokeWidth="8"
-              strokeLinecap="round"
-              fill="none"
-            />
-            <Path
-              d="M 14 62 A 46 46 0 0 1 106 62"
-              stroke="url(#gaugeArc)"
-              strokeWidth="8"
-              strokeLinecap="round"
-              fill="none"
-              strokeDasharray={`${filled} ${arcLength}`}
-            />
-            <Circle cx="60" cy="62" r="3.5" fill={c.emerald} />
-          </Svg>
-          <Text style={styles.gaugeLabel}>{t.gaugeLabel}</Text>
-        </View>
-      </View>
-
+      {/* Primary Train Movement / Current Station Card */}
       <View style={styles.hudStatusRow}>
         <View style={styles.hudStatusIcon}>
-          <Ionicons name="radio" size={14} color={c.emerald} />
+          <Ionicons name="location" size={16} color={c.emerald} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.hudHeadline} numberOfLines={2}>
             {statusHeadline || t.runningFast}
           </Text>
-          <Text style={styles.hudSub} numberOfLines={1}>
-            {statusSub || t.runningSub}
+          <Text style={styles.hudSub} numberOfLines={2}>
+            {statusSub || (currentStationName ? `● ${currentStationName}` : t.runningSub)}
           </Text>
         </View>
-        <TouchableOpacity style={styles.hornBtn} onPress={onHonk} activeOpacity={0.85}>
-          <Animated.View style={{ transform: [{ rotate: hornRotate }] }}>
-            <FontAwesome5 name="bullhorn" size={11} color={c.amber} />
-          </Animated.View>
-          <Text style={styles.hornText}>{t.horn}</Text>
-        </TouchableOpacity>
       </View>
 
+      {/* Origin to Destination Live Track Progress Bar with Pulsing Train Icon */}
       {hasProgress && (
         <View style={styles.progressWrap}>
           <View style={styles.progressRail}>
@@ -2671,12 +2564,29 @@ function TelemetryHud({
                 { left: `${Math.max(2, Math.min(100, progress * 100))}%` },
               ]}
             >
-              <MaterialCommunityIcons name="train" size={10} color={c.onEmerald} />
+              {pulseAnim && (
+                <Animated.View
+                  style={[
+                    styles.progressTrainPulse,
+                    { transform: [{ scale: pulseAnim }] },
+                  ]}
+                />
+              )}
+              <DreamstimeTrainIcon
+                size={22}
+                variant="badge"
+                badgeBorder="#F59E0B"
+                badgeBg="#1A140A"
+              />
             </View>
           </View>
           <View style={styles.progressLabels}>
-            <Text style={styles.progressLabel}>{t.progressStart}</Text>
-            <Text style={styles.progressLabel}>{t.progressEnd}</Text>
+            <Text style={styles.progressLabel} numberOfLines={1}>
+              {originName || t.progressStart}
+            </Text>
+            <Text style={styles.progressLabel} numberOfLines={1}>
+              {destName || t.progressEnd}
+            </Text>
           </View>
         </View>
       )}
@@ -2731,12 +2641,14 @@ function StationRow({
         <View style={styles.journeyHeaderRight}>
           {hasPlatform && (
             <View style={styles.journeyPfBadge}>
-              <Text style={styles.journeyPfBadgeText}>- PF {platformNum}</Text>
+              <Text style={styles.journeyPfBadgeText}>PF {platformNum}</Text>
             </View>
           )}
-          <Text style={[styles.journeyStatusText, hasDelay && styles.journeyStatusLate]}>
-            {hasDelay ? t.lateBy(delayVal) : t.onTime}
-          </Text>
+          {!hasDelay && (
+            <Text style={styles.journeyStatusText}>
+              {t.onTime}
+            </Text>
+          )}
         </View>
       </View>
 
@@ -2784,7 +2696,7 @@ function StationRow({
           {hasDelay && (
             <View style={styles.journeyDelayChip}>
               <Text style={styles.journeyDelayChipText}>
-                +{delayVal} {t.minShort}
+                +{delayVal} {t.minShort} LATE
               </Text>
             </View>
           )}
@@ -2811,12 +2723,10 @@ function StationRow({
   return (
     <View style={styles.journeyRow}>
       <View style={styles.stationRailCol}>
-        <View
-          style={[
-            styles.stationRailSegment,
-            isFirst && styles.stationRailHidden,
-            (isDeparted || isCurrent) && styles.stationRailDone,
-          ]}
+        <RailwayTrackLine
+          isFirst={isFirst}
+          isDeparted={isDeparted || isCurrent}
+          c={c}
         />
         <View
           style={[
@@ -2831,19 +2741,17 @@ function StationRow({
             />
           )}
           {isCurrent ? (
-            <MaterialCommunityIcons name="train" size={10} color={c.onEmerald} />
+            <DreamstimeTrainIcon size={18} variant="badge" badgeBorder="#F59E0B" badgeBg="#1A140A" />
           ) : isDeparted ? (
             <Ionicons name="checkmark" size={10} color={c.onEmerald} />
           ) : (
             <View style={styles.stationNodeCore} />
           )}
         </View>
-        <View
-          style={[
-            styles.stationRailSegment,
-            isLast && styles.stationRailHidden,
-            isDeparted && styles.stationRailDone,
-          ]}
+        <RailwayTrackLine
+          isLast={isLast}
+          isDeparted={isDeparted}
+          c={c}
         />
       </View>
 
@@ -2881,11 +2789,12 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
   // Live status state
   const [live, setLive] = useState(null);
   const [isLoadingLive, setIsLoadingLive] = useState(false);
-  const [selectedDateOffset, setSelectedDateOffset] = useState(0); // -1: Yesterday, 0: Today, 1: Tomorrow
-  const [filterMode, setFilterMode] = useState('halts'); // 'halts' | 'all'
+  const [selectedDateIso, setSelectedDateIso] = useState(() => getISTDateString(0));
+  const [selectedDateLabel, setSelectedDateLabel] = useState(lang === 'hi' ? 'आज (Today)' : 'Today');
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [showCoachLayout, setShowCoachLayout] = useState(false);
   const [expandedHalts, setExpandedHalts] = useState({});
   const [crossings, setCrossings] = useState([]);
-  const [hornCount, setHornCount] = useState(0);
 
   // Search mode: 'train' (name/number) or 'route' (from ➔ to station)
   const [searchMode, setSearchMode] = useState('train');
@@ -2919,12 +2828,80 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
   const stationQueryRef = useRef({ from: '', to: '' });
   const searchScrollRef = useRef(null);
   const categoryScrollRef = useRef(null);
+  const categoryScrollXRef = useRef(0);
+  const categoryViewportWRef = useRef(0);
+  const categoryContentWRef = useRef(0);
+  const categoryChipLayoutRef = useRef({});
+  const [categoryLeftFade] = useState(() => new Animated.Value(0));
+  const [categoryRightFade] = useState(() => new Animated.Value(0));
   const blurTargetRef = useRef(null);
+  const [fromLabelAnim] = useState(() => new Animated.Value(0));
+  const [toLabelAnim] = useState(() => new Animated.Value(0));
+
+  // Soft edge fade: only fades an edge when there are chips beyond it
+  const syncCategoryEdgeFades = useCallback(
+    (x = categoryScrollXRef.current) => {
+      const viewport = categoryViewportWRef.current;
+      const content = categoryContentWRef.current;
+      const maxX = Math.max(0, content - viewport);
+      const fadeSpan = 18;
+      categoryLeftFade.setValue(Math.min(1, Math.max(0, x / fadeSpan)));
+      categoryRightFade.setValue(Math.min(1, Math.max(0, (maxX - x) / fadeSpan)));
+    },
+    [categoryLeftFade, categoryRightFade]
+  );
+
+  // Scroll the tapped chip fully inside the visible area
+  const scrollCategoryChipIntoView = useCallback(
+    (id) => {
+      const layout = categoryChipLayoutRef.current[id];
+      const viewport = categoryViewportWRef.current;
+      if (!layout || !viewport) return;
+
+      const maxX = Math.max(0, categoryContentWRef.current - viewport);
+      // Keep the tapped chip clear of the 32px edge fade so it reads as fully visible
+      const pad = 34;
+      const current = categoryScrollXRef.current;
+      let targetX = current;
+
+      if (layout.x < current + pad) {
+        targetX = layout.x - pad;
+      } else if (layout.x + layout.width > current + viewport - pad) {
+        targetX = layout.x + layout.width - viewport + pad;
+      }
+
+      targetX = Math.min(Math.max(0, targetX), maxX);
+      if (Math.abs(targetX - current) < 1) return;
+
+      categoryScrollRef.current?.scrollTo({ x: targetX, animated: true });
+      categoryScrollXRef.current = targetX;
+      syncCategoryEdgeFades(targetX);
+    },
+    [syncCategoryEdgeFades]
+  );
+
+  const handleScrollCategoryLeft = useCallback(() => {
+    const maxX = Math.max(0, categoryContentWRef.current - categoryViewportWRef.current);
+    const nextX = Math.max(0, Math.min(maxX, categoryScrollXRef.current - 140));
+    categoryScrollRef.current?.scrollTo({ x: nextX, animated: true });
+    categoryScrollXRef.current = nextX;
+    syncCategoryEdgeFades(nextX);
+  }, [syncCategoryEdgeFades]);
+
+  const handleScrollCategoryRight = useCallback(() => {
+    const maxX = Math.max(0, categoryContentWRef.current - categoryViewportWRef.current);
+    const nextX = Math.min(maxX, categoryScrollXRef.current + 140);
+    categoryScrollRef.current?.scrollTo({ x: nextX, animated: true });
+    categoryScrollXRef.current = nextX;
+    syncCategoryEdgeFades(nextX);
+  }, [syncCategoryEdgeFades]);
 
   const { width: viewportWidth } = useWindowDimensions();
   const drawerWidth = Math.min(330, viewportWidth * 0.86);
   const c = THEMES[themeMode] || THEMES.dark;
   const styles = useMemo(() => createStyles(c, drawerWidth), [c, drawerWidth]);
+  const categoryFadeColor =
+    themeMode === 'dark' ? 'rgba(9, 24, 26, 0.95)' : 'rgba(226, 232, 240, 0.95)';
 
   // Load language, theme and recent searches on mount
   useEffect(() => {
@@ -2959,7 +2936,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
   // Handle language switch
   const handleToggleLang = useCallback((nextLang) => {
     setLang(nextLang);
-    AsyncStorage.setItem(LANG_STORAGE_KEY, nextLang).catch(() => {});
+    AsyncStorage.setItem(LANG_STORAGE_KEY, nextLang).catch(() => { });
   }, []);
 
   // Handle theme switch (Midnight / Daylight)
@@ -2972,7 +2949,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
             ? 'light'
             : 'dark';
       setThemeMode(value);
-      AsyncStorage.setItem(THEME_STORAGE_KEY, value).catch(() => {});
+      AsyncStorage.setItem(THEME_STORAGE_KEY, value).catch(() => { });
     },
     [themeMode]
   );
@@ -3213,7 +3190,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
         const num = train.number || train.trainNumber;
         const filtered = prev.filter((item) => (item.number || item.trainNumber) !== num);
         const next = [train, ...filtered].slice(0, 6);
-        AsyncStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next)).catch(() => {});
+        AsyncStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next)).catch(() => { });
         return next;
       });
     } catch (_e) {
@@ -3232,7 +3209,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
 
   // Fetch live train status
   const loadTrainStatus = useCallback(
-    async (trainNum, dateOffset = 0) => {
+    async (trainNum, dateParam = 0) => {
       if (!trainNum) return;
       setIsLoadingLive(true);
 
@@ -3244,7 +3221,11 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
         useNativeDriver: true,
       }).start();
 
-      const dateStr = getISTDateString(dateOffset);
+      const dateStr =
+        typeof dateParam === 'string'
+          ? dateParam
+          : getISTDateString(dateParam);
+
       try {
         const liveData = await fetchLiveTrainStatus(trainNum, dateStr);
         setLive(liveData);
@@ -3263,23 +3244,38 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
     if (!selectedTrain) return;
     const num = selectedTrain.number || selectedTrain.trainNumber;
     const interval = setInterval(() => {
-      loadTrainStatus(num, selectedDateOffset);
+      loadTrainStatus(num, selectedDateIso);
     }, 300000);
     return () => clearInterval(interval);
-  }, [selectedTrain, selectedDateOffset, loadTrainStatus]);
+  }, [selectedTrain, selectedDateIso, loadTrainStatus]);
+
+  // Select date from picker modal
+  const handleSelectDateFromPicker = useCallback(
+    (iso, label) => {
+      setSelectedDateIso(iso);
+      setSelectedDateLabel(label);
+      const num = selectedTrain?.number || selectedTrain?.trainNumber;
+      if (num) {
+        loadTrainStatus(num, iso);
+      }
+    },
+    [selectedTrain, loadTrainStatus]
+  );
 
   // Select a train
   const handleSelectTrain = useCallback(
     (train) => {
       setSelectedTrain(train);
-      setSelectedDateOffset(0);
+      const todayIso = getISTDateString(0);
+      setSelectedDateIso(todayIso);
+      setSelectedDateLabel(lang === 'hi' ? 'आज (Today)' : 'Today');
+      setShowCoachLayout(false);
       setExpandedHalts({});
-      setFilterMode('halts');
       saveRecentSearch(train);
       const num = train.number || train.trainNumber;
-      loadTrainStatus(num, 0);
+      loadTrainStatus(num, todayIso);
     },
-    [loadTrainStatus, saveRecentSearch]
+    [lang, loadTrainStatus, saveRecentSearch]
   );
 
   // Dynamic Search Input
@@ -3307,16 +3303,20 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
   }, []);
 
   // Category Chip click
-  const handleCategoryPress = useCallback((cat) => {
-    setSearchMode('train');
-    setActiveCategory(cat.id);
-    setQuery('');
-    setIsSearching(true);
-    fetchDynamicTrendingTrains(cat.query).then((res) => {
-      setSearchResults(res);
-      setIsSearching(false);
-    });
-  }, []);
+  const handleCategoryPress = useCallback(
+    (cat) => {
+      scrollCategoryChipIntoView(cat.id);
+      setSearchMode('train');
+      setActiveCategory(cat.id);
+      setQuery('');
+      setIsSearching(true);
+      fetchCategoryTrains(cat.id, cat.query).then((res) => {
+        setSearchResults(res);
+        setIsSearching(false);
+      });
+    },
+    [scrollCategoryChipIntoView]
+  );
 
   // Submit search directly
   const handleSearchSubmit = useCallback(() => {
@@ -3389,20 +3389,11 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
     }
   }, [t]);
 
-  // Station route to display. In "halts" mode every row is a halt and carries
-  // the non-halting stations that follow it (up to the next halt). Tapping the
-  // halt reveals those pass-through stations instead of hiding them entirely.
+  // Every row is a halt carrying the non-halting stations that follow it
+  // (up to the next halt). Tapping it reveals those pass-through stations.
   const timelineItems = useMemo(() => {
     if (!live || !live.route) return [];
     const route = live.route;
-
-    if (filterMode === 'all') {
-      return route.map((station, i) => ({
-        key: `${station.sequence ?? i}-${station.stationCode ?? i}`,
-        station,
-        nonHalts: [],
-      }));
-    }
 
     const halts = route.filter((r) => r.isHalt);
     const hasHalts = halts.length > 0;
@@ -3422,7 +3413,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
         nonHalts,
       };
     });
-  }, [live, filterMode]);
+  }, [live]);
 
   const toggleHalt = useCallback((key) => {
     setExpandedHalts((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -3562,6 +3553,23 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
     outputRange: ['0deg', '180deg'],
   });
 
+  // Station labels float to the top when the field is focused or has a value.
+  useEffect(() => {
+    const raised = activeStationField === 'from' || (fromQuery || '').trim().length > 0 ? 1 : 0;
+    Animated.timing(fromLabelAnim, { toValue: raised, duration: 180, useNativeDriver: false }).start();
+  }, [activeStationField, fromQuery, fromLabelAnim]);
+
+  useEffect(() => {
+    const raised = activeStationField === 'to' || (toQuery || '').trim().length > 0 ? 1 : 0;
+    Animated.timing(toLabelAnim, { toValue: raised, duration: 180, useNativeDriver: false }).start();
+  }, [activeStationField, toQuery, toLabelAnim]);
+
+  const floatingLabelStyle = (anim) => ({
+    fontSize: anim.interpolate({ inputRange: [0, 1], outputRange: [16, 11] }),
+    opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }),
+    transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, -15] }) }],
+  });
+
 
   // =========================================================================
   // VIEW 1: SPOT / ROUTE SEARCH
@@ -3613,17 +3621,16 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
               end={{ x: 1, y: 1 }}
               style={styles.heroGlassTint}
             />
-            <View pointerEvents="none" style={styles.heroHighlight} />
             <View pointerEvents="none" style={styles.heroGlow} />
 
             <View style={styles.heroTop}>
               <LinearGradient
-                colors={['#245B56', '#0E2927']}
+                colors={['#1E293B', '#0F172A']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.heroIconBadge}
               >
-                <MaterialCommunityIcons name="train" size={24} color="#F8FAFC" />
+                <DreamstimeTrainIcon size={34} variant="hero" primaryColor="#10B981" stripeColor="#F59E0B" />
               </LinearGradient>
               <View style={styles.heroTitleWrap}>
                 <Text style={styles.heroTitle}>{t.realtimeTitle}</Text>
@@ -3639,7 +3646,9 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                   activeStationField === 'from' && styles.routeFieldActive,
                 ]}
               >
-                <Text style={styles.routeFieldLabel}>{t.fromStationLabel}</Text>
+                <Animated.Text style={[styles.stationFloatingLabel, floatingLabelStyle(fromLabelAnim)]}>
+                  {t.fromStationLabel}
+                </Animated.Text>
                 <TextInput
                   style={styles.routeFieldInput}
                   value={fromQuery}
@@ -3647,12 +3656,11 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                     setSearchMode('route');
                     handleStationQueryChange(text, 'from');
                   }}
-                  placeholder={t.fromStationPlaceholder}
-                  placeholderTextColor="#64748B"
                   autoCapitalize="characters"
                   returnKeyType="search"
                   onSubmitEditing={handleRouteSearch}
                   onFocus={() => setActiveStationField('from')}
+                  onBlur={() => setActiveStationField((current) => (current === 'from' ? null : current))}
                 />
               </View>
 
@@ -3662,7 +3670,9 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                   activeStationField === 'to' && styles.routeFieldActive,
                 ]}
               >
-                <Text style={styles.routeFieldLabel}>{t.toStationLabel}</Text>
+                <Animated.Text style={[styles.stationFloatingLabel, floatingLabelStyle(toLabelAnim)]}>
+                  {t.toStationLabel}
+                </Animated.Text>
                 <TextInput
                   style={styles.routeFieldInput}
                   value={toQuery}
@@ -3670,12 +3680,11 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                     setSearchMode('route');
                     handleStationQueryChange(text, 'to');
                   }}
-                  placeholder={t.toStationPlaceholder}
-                  placeholderTextColor="#64748B"
                   autoCapitalize="characters"
                   returnKeyType="search"
                   onSubmitEditing={handleRouteSearch}
                   onFocus={() => setActiveStationField('to')}
+                  onBlur={() => setActiveStationField((current) => (current === 'to' ? null : current))}
                 />
               </View>
 
@@ -3769,42 +3778,12 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
               end={{ x: 1, y: 1 }}
               style={styles.categoryGlassTint}
             />
-            <ScrollView
-              ref={categoryScrollRef}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoryScroll}
-            >
-              {DYNAMIC_CATEGORIES.map((cat) => {
-                const isCatActive = activeCategory === cat.id;
-                const label = lang === 'hi' ? cat.labelHi : cat.labelEn;
-                const icon = cat.id === 'vande' ? 'train' : cat.icon;
-                return (
-                  <TouchableOpacity
-                    key={cat.id}
-                    style={[styles.categoryPill, isCatActive && styles.categoryPillActive]}
-                    onPress={() => handleCategoryPress(cat)}
-                    activeOpacity={0.8}
-                  >
-                    <MaterialCommunityIcons
-                      name={icon}
-                      size={16}
-                      color={isCatActive ? '#FFFFFF' : '#F5B942'}
-                    />
-                    <Text
-                      style={[styles.categoryLabel, isCatActive && styles.categoryLabelActive]}
-                      numberOfLines={1}
-                    >
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+
             <TouchableOpacity
               style={[styles.categoryChevron, styles.categoryChevronLeft]}
-              onPress={() => categoryScrollRef.current?.scrollTo({ x: 0, animated: true })}
-              activeOpacity={0.8}
+              onPress={handleScrollCategoryLeft}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             >
               <Ionicons
                 name="chevron-back"
@@ -3812,10 +3791,100 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                 color={themeMode === 'dark' ? '#CBD5E1' : c.textMuted}
               />
             </TouchableOpacity>
+
+            <View
+              style={styles.categoryViewport}
+              onLayout={(e) => {
+                categoryViewportWRef.current = e.nativeEvent.layout.width;
+                syncCategoryEdgeFades();
+              }}
+            >
+              <ScrollView
+                ref={categoryScrollRef}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.categoryScrollView}
+                onScroll={(e) => {
+                  const x = e.nativeEvent.contentOffset.x;
+                  categoryScrollXRef.current = x;
+                  syncCategoryEdgeFades(x);
+                }}
+                scrollEventThrottle={16}
+                onContentSizeChange={(w) => {
+                  categoryContentWRef.current = w;
+                  syncCategoryEdgeFades();
+                }}
+                contentContainerStyle={styles.categoryScroll}
+              >
+                {DYNAMIC_CATEGORIES.map((cat) => {
+                  const isCatActive = activeCategory === cat.id;
+                  const label = lang === 'hi' ? cat.labelHi : cat.labelEn;
+                  const icon = cat.id === 'vande' ? 'train' : cat.icon;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={[styles.categoryPill, isCatActive && styles.categoryPillActive]}
+                      onLayout={(e) => {
+                        const { x, width } = e.nativeEvent.layout;
+                        categoryChipLayoutRef.current[cat.id] = { x, width };
+                      }}
+                      onPress={() => handleCategoryPress(cat)}
+                      activeOpacity={0.8}
+                    >
+                      <MaterialCommunityIcons
+                        name={icon}
+                        size={16}
+                        color={isCatActive ? '#FFFFFF' : '#F5B942'}
+                      />
+                      <Text
+                        style={[styles.categoryLabel, isCatActive && styles.categoryLabelActive]}
+                        numberOfLines={1}
+                      >
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* Soft blur-style fade so chips never look hard-cut at the edges */}
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.categoryEdgeFade,
+                  styles.categoryEdgeFadeLeft,
+                  { opacity: categoryLeftFade },
+                ]}
+              >
+                <LinearGradient
+                  colors={[categoryFadeColor, 'transparent']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.categoryEdgeFade,
+                  styles.categoryEdgeFadeRight,
+                  { opacity: categoryRightFade },
+                ]}
+              >
+                <LinearGradient
+                  colors={['transparent', categoryFadeColor]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+            </View>
+
             <TouchableOpacity
               style={[styles.categoryChevron, styles.categoryChevronRight]}
-              onPress={() => categoryScrollRef.current?.scrollTo({ x: 260, animated: true })}
-              activeOpacity={0.8}
+              onPress={handleScrollCategoryRight}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             >
               <Ionicons
                 name="chevron-forward"
@@ -3880,21 +3949,12 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                   <View style={styles.sectionTitleWrap}>
                     <View style={styles.sectionAccent} />
                     <Text style={styles.sectionTitle}>
-                      {query.trim() === ''
-                        ? t.liveActiveTrains
-                        : `${searchResults.length} ${t.matchingTrains}`}
+                      {query.trim() !== '' || activeCategory
+                        ? `${searchResults.length} ${t.matchingTrains}`
+                        : t.trendingTrains}
                     </Text>
                   </View>
-                  {isSearching ? (
-                    <ActivityIndicator size="small" color={c.amber} />
-                  ) : (
-                    query.trim() === '' && (
-                      <View style={styles.livePill}>
-                        <View style={styles.liveDot} />
-                        <Text style={styles.livePillText}>LIVE</Text>
-                      </View>
-                    )
-                  )}
+                  {isSearching && <ActivityIndicator size="small" color={c.amber} />}
                 </View>
 
                 {searchResults.length === 0 && !isSearching ? (
@@ -3937,7 +3997,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                             </Text>
                             <View style={styles.trainPulse}>
                               <View style={styles.trainPulseDot} />
-                              <Text style={styles.trainPulseText}>LIVE</Text>
+                              <Text style={styles.trainPulseText}>{t.trackLabel}</Text>
                             </View>
                           </View>
 
@@ -3945,10 +4005,10 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                             <Text style={styles.trainRouteCode}>{src}</Text>
                             <View style={styles.trainRouteTrack}>
                               <View style={styles.trainRouteLine} />
-                              <MaterialCommunityIcons
-                                name="train"
-                                size={13}
-                                color={c.emerald}
+                              <DreamstimeTrainIcon
+                                size={28}
+                                primaryColor={c.emerald}
+                                stripeColor="#F59E0B"
                                 style={styles.trainRouteIcon}
                               />
                               <View style={styles.trainRouteLine} />
@@ -4054,10 +4114,10 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
 
                         <View style={styles.routeTrackWrap}>
                           <View style={styles.routeTrackLine} />
-                          <MaterialCommunityIcons
-                            name="train"
-                            size={13}
-                            color={c.emerald}
+                          <DreamstimeTrainIcon
+                            size={26}
+                            primaryColor={c.emerald}
+                            stripeColor="#F59E0B"
                             style={{ marginHorizontal: 6 }}
                           />
                           <View style={styles.routeTrackLine} />
@@ -4218,7 +4278,7 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
 
         <TouchableOpacity
           style={styles.headerIconBtn}
-          onPress={() => loadTrainStatus(trainNum, selectedDateOffset)}
+          onPress={() => loadTrainStatus(trainNum, selectedDateIso)}
           activeOpacity={0.8}
         >
           <Animated.View
@@ -4236,10 +4296,6 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
             <Ionicons name="refresh" size={18} color={c.amber} />
           </Animated.View>
         </TouchableOpacity>
-
-        <TouchableOpacity style={styles.headerIconBtn} onPress={handleShareStatus} activeOpacity={0.8}>
-          <Ionicons name="share-social-outline" size={18} color={c.text} />
-        </TouchableOpacity>
       </View>
 
       <ScrollView
@@ -4255,118 +4311,115 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
           </View>
         )}
 
-        {/* DATE SELECTOR */}
-        <View style={styles.dateTabs}>
-          {[-1, 0, 1].map((offset) => {
-            const isSelected = selectedDateOffset === offset;
-            const label = offset === -1 ? t.yesterday : offset === 0 ? t.today : t.tomorrow;
-            const dateStr = getISTDateLabel(offset, lang);
+        {/* TOP ACTION ROW: DATE DROPDOWN | COACH TOGGLE | SHARE */}
+        <View style={styles.topActionRow}>
+          {/* 1. Date Dropdown Button */}
+          <TouchableOpacity
+            style={styles.actionPillBtn}
+            onPress={() => setShowDatePicker(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="calendar-outline" size={15} color={c.amber} />
+            <Text style={styles.actionPillText} numberOfLines={1}>
+              {selectedDateLabel}
+            </Text>
+            <Ionicons name="chevron-down" size={13} color={c.textMuted} />
+          </TouchableOpacity>
 
-            return (
-              <TouchableOpacity
-                key={offset}
-                style={[styles.dateTab, isSelected && styles.dateTabActive]}
-                onPress={() => {
-                  if (selectedDateOffset !== offset) {
-                    setSelectedDateOffset(offset);
-                    loadTrainStatus(trainNum, offset);
-                  }
-                }}
-                activeOpacity={0.85}
-              >
-                <Text style={[styles.dateTabTitle, isSelected && styles.dateTabTitleActive]}>
-                  {label}
-                </Text>
-                <Text style={[styles.dateTabSub, isSelected && styles.dateTabSubActive]}>
-                  {dateStr}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+          {/* 2. Coach Layout Toggle Button */}
+          <TouchableOpacity
+            style={[
+              styles.actionPillBtn,
+              showCoachLayout && styles.actionPillActive,
+            ]}
+            onPress={() => setShowCoachLayout((prev) => !prev)}
+            activeOpacity={0.8}
+          >
+            <CoachVectorIcon
+              size={15}
+              color={showCoachLayout ? c.onEmerald : c.emerald}
+            />
+            <Text
+              style={[
+                styles.actionPillText,
+                showCoachLayout && styles.actionPillTextActive,
+              ]}
+            >
+              {t.coachOrder || 'Coach'}
+            </Text>
+            <Ionicons
+              name={showCoachLayout ? 'chevron-up' : 'chevron-down'}
+              size={12}
+              color={showCoachLayout ? c.onEmerald : c.textMuted}
+            />
+          </TouchableOpacity>
+
+          {/* 3. Share Button */}
+          <TouchableOpacity
+            style={styles.actionPillBtn}
+            onPress={handleShareStatus}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="share-social-outline" size={15} color={c.indigo} />
+            <Text style={styles.actionPillText}>
+              {t.dockShare || 'Share'}
+            </Text>
+          </TouchableOpacity>
         </View>
+
+        {/* COACH LAYOUT DISPLAY (RIGHT BENEATH THE 3 ACTION BUTTONS) */}
+        {showCoachLayout && (
+          <CartoonTrainCoach
+            trainNumber={trainNum}
+            trainName={trainName || live?.trainName}
+            coachPosition={live?.coachPosition}
+            lang={lang}
+            c={c}
+          />
+        )}
 
         {/* TELEMETRY HUD */}
         {isLoadingLive && !live ? (
           <View style={styles.liveLoading}>
-            <Text style={styles.emptyEmoji}>🚄</Text>
-            <ActivityIndicator size="large" color={c.amber} style={{ marginVertical: 8 }} />
-            <Text style={styles.liveLoadingTitle}>{t.connectingSignal}</Text>
-            <Text style={styles.liveLoadingSub}>{t.syncingTelemetry}</Text>
+            <RetroSteamTrainLoader
+              title={t.connectingSignal}
+              subtitle={t.syncingTelemetry}
+              lang={lang}
+              c={c}
+            />
           </View>
         ) : (
           <TelemetryHud
-            speed={live?.speedKmh || 0}
             delayMin={delayMinutes}
             statusHeadline={headline}
             statusSub={subdetail}
-            hornTrigger={hornCount}
-            onHonk={() => setHornCount((count) => count + 1)}
             lang={lang}
             currentStationName={currentStationName}
             progress={progress}
             hasProgress={hasProgress}
-            speedBasis={live?.speedBasis}
             isSimulated={isSimulated}
+            originName={live?.source || selectedTrain?.sourceName || ''}
+            destName={live?.destination || selectedTrain?.destName || ''}
+            pulseAnim={pulseAnim}
             styles={styles}
             c={c}
           />
         )}
 
-        {/* FILTERS + COACH CHIP */}
-        <View style={styles.filterRow}>
-          <View style={styles.filterSegment}>
-            <TouchableOpacity
-              style={[styles.filterPill, filterMode === 'halts' && styles.filterPillActive]}
-              onPress={() => setFilterMode('halts')}
-              activeOpacity={0.85}
-            >
-              <Text
-                style={[styles.filterText, filterMode === 'halts' && styles.filterTextActive]}
-              >
-                {t.majorHalts(live?.totalHalts || live?.haltsOnly?.length || 0)}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.filterPill, filterMode === 'all' && styles.filterPillActive]}
-              onPress={() => setFilterMode('all')}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.filterText, filterMode === 'all' && styles.filterTextActive]}>
-                {t.allStations(live?.allStationsCount || live?.route?.length || 0)}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {live?.coachPosition && (
-            <View style={styles.coachChip}>
-              <MaterialCommunityIcons name="train-car" size={14} color={c.amber} />
-              <Text style={styles.coachChipText}>{t.coachOrder}</Text>
-            </View>
-          )}
+        {/* PLATFORM ACCURACY WARNING / ADVISORY (OUTSIDE JOURNEY CARD) */}
+        <View style={styles.platformWarningBanner}>
+          <Ionicons
+            name="information-circle-outline"
+            size={16}
+            color={c.amber}
+            style={{ marginRight: 8, flexShrink: 0 }}
+          />
+          <Text style={styles.platformWarningText}>
+            {lang === 'hi'
+              ? 'प्लेटफ़ॉर्म नंबर सांकेतिक हैं और स्टेशन संचालन के अनुसार बदल सकते हैं। कृपया स्टेशन पर घोषणाएँ अवश्य सुनें।'
+              : 'Platform numbers are indicative and subject to operational change. Please confirm with station announcements.'}
+          </Text>
         </View>
-
-        {/* COACH LAYOUT STRIP */}
-        {live?.coachPosition && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.coachScroll}
-          >
-            <View style={styles.coachLoco}>
-              <Text style={styles.coachLocoText}>🚂 {t.engine}</Text>
-            </View>
-            {live.coachPosition.split('-').map((coach, cIdx) => (
-              <View key={cIdx} style={styles.coachItem}>
-                <View style={styles.coachWindowRow}>
-                  <View style={styles.coachWindow} />
-                  <View style={styles.coachWindow} />
-                </View>
-                <Text style={styles.coachItemText}>{coach}</Text>
-              </View>
-            ))}
-          </ScrollView>
-        )}
 
         {/* TIMELINE */}
         <View style={styles.timelineCard}>
@@ -4397,12 +4450,8 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
             // that case light up the halt whose segment contains the train so
             // the live node never disappears from the track journey.
             const nextHaltPos = routePos + nonHalts.length + 1;
-            const isActiveSegment =
-              filterMode === 'halts' &&
-              currentIdx >= 0 &&
-              routePos >= 0 &&
-              currentIdx >= routePos &&
-              currentIdx < nextHaltPos;
+            const isTrainInTheseNonHalts =
+              currentIdx > routePos && currentIdx < nextHaltPos;
 
             const exactlyHere =
               !!currentStation &&
@@ -4410,14 +4459,25 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
                 (currentIdx >= 0 && routePos === currentIdx) ||
                 (currentStation.sequence != null &&
                   st.sequence === currentStation.sequence));
-            const isCurrent = isActiveSegment || exactlyHere;
+            const isActiveSegment =
+              currentIdx >= 0 &&
+              routePos >= 0 &&
+              currentIdx >= routePos &&
+              currentIdx < nextHaltPos;
+
+            const isExpanded = !!expandedHalts[key];
+
+            // When passing stations are expanded and the train is currently at one of them,
+            // the parent halt must NOT show the train icon; only the actual passing station shows it.
+            // When collapsed, the parent halt shows it so the train icon is never lost.
+            const isCurrent = isExpanded && isTrainInTheseNonHalts
+              ? exactlyHere
+              : (isActiveSegment || exactlyHere);
 
             const isDeparted =
               !isCurrent &&
               (st.status === 'departed' ||
                 (currentIdx >= 0 && routePos >= 0 && routePos < currentIdx));
-
-            const isExpanded = !!expandedHalts[key];
 
             return (
               <React.Fragment key={key}>
@@ -4495,6 +4555,16 @@ export default function LiveTrainStatus({ onBack, onRegisterBack }) {
 
         <View style={{ height: 24 }} />
       </ScrollView>
+
+      {/* CALENDAR DATE PICKER MODAL */}
+      <TrainDatePickerModal
+        visible={showDatePicker}
+        onClose={() => setShowDatePicker(false)}
+        onSelectDate={handleSelectDateFromPicker}
+        selectedDate={selectedDateIso}
+        lang={lang}
+        c={c}
+      />
     </View>
   );
 }

@@ -17,6 +17,7 @@ const CORS = {
 };
 
 const RAILCORE_BASE = 'https://ir.railcore.tech/v1';
+const RAILRADAR_BASE = 'https://railradar.in/api/v1';
 const APISH_BASE = 'https://api.api.sh/indian-rail/v1';
 
 // Short-lived cache of REAL upstream responses only — never fabricated data.
@@ -279,10 +280,123 @@ function assemble(o: {
   };
 }
 
+// -------- Category catalogs: use RailCore train_type metadata -------------
+// RailRadar name search returns only ~10 trains per query, so categories use
+// RailCore catalog search (limit 50 per query) with metadata preserved. The
+// app applies the strict per-category classifier; no new API is introduced.
+const CATEGORY_SEARCH_QUERIES: Record<string, string[]> = {
+  vande: ['vande bharat', 'vande'],
+  rajdhani: ['rajdhani'],
+  shatabdi: ['shatabdi', 'jan shatabdi'],
+  superfast: ['superfast'],
+  express: ['express'],
+  passenger: ['passenger'],
+  memu: ['memu', '63', '64', '69', '646'],
+};
+const categoryCache = new Map<string, { at: number; value: unknown }>();
+const CATEGORY_CACHE_TTL = 20 * 60 * 1000;
+const CATEGORY_FALLBACK_TTL = 60 * 1000;
+
+function mapMemuCandidate(t: any) {
+  const code = String(t.source_station_code || '');
+  const dest = String(t.destination_station_code || '');
+  return {
+    number: String(t.train_number || ''),
+    name: String(t.train_name || t.display_name || ''),
+    nameHindi: String(t.train_name || t.display_name || ''),
+    source: code,
+    sourceName: code,
+    dest,
+    destName: dest,
+    origin: code,
+    destination: dest,
+    type: String(t.train_type || ''),
+    popularity: 0,
+    runDays: Array.isArray(t.running_days) ? t.running_days : [],
+  };
+}
+
+async function fetchCategoryCandidates(category: string) {
+  const cached = categoryCache.get(category);
+  if (cached && Date.now() - cached.at < CATEGORY_CACHE_TTL) return cached.value;
+  // Keep an expired RailCore snapshot: if the free quota is hit, serving that
+  // is better than silently dropping to a much thinner RailRadar result.
+  const staleRailCore = cached && (cached.value as any)?.dataSource === 'RailCore' ? cached.value : null;
+
+  const queries = CATEGORY_SEARCH_QUERIES[category];
+  const key = Deno.env.get('RAILCORE_KEY');
+  const byNumber = new Map<string, unknown>();
+
+  if (key) {
+    const pages = await Promise.all(
+      queries.map((q) =>
+        getJson(
+          `${RAILCORE_BASE}/trains/search?q=${encodeURIComponent(q)}&limit=50`,
+          { 'X-RailCore-Key': key }
+        )
+      )
+    );
+    pages.forEach((body) => {
+      const results =
+        body && body.success !== false && body.data && Array.isArray((body.data as any).results)
+          ? ((body.data as any).results as any[])
+          : [];
+      results.forEach((t) => {
+        const n = String(t.train_number || '');
+        if (n && !byNumber.has(n)) byNumber.set(n, mapMemuCandidate(t));
+      });
+    });
+  }
+
+  let value: { trains: unknown[]; dataSource: string };
+  if (byNumber.size > 0) {
+    value = { trains: [...byNumber.values()], dataSource: 'RailCore' };
+  } else if (staleRailCore) {
+    return { ...(staleRailCore as object), stale: true };
+  } else {
+    // Keyless fallback — same RailRadar endpoint already used by the app.
+    const rr = await getJson(
+      `${RAILRADAR_BASE}/trains/search?q=${encodeURIComponent(queries[0])}`,
+      {}
+    );
+    const data = rr && rr.success === true && Array.isArray((rr as any).data) ? ((rr as any).data as any[]) : [];
+    const seen = new Set<string>();
+    const trains = data
+      .map((t) => ({
+        number: String(t.number || ''),
+        name: String(t.name || ''),
+        nameHindi: String(t.name || ''),
+        source: String(t.source || ''),
+        sourceName: String(t.sourceName || t.source || ''),
+        dest: String(t.dest || t.destination || ''),
+        destName: String(t.destName || t.destination || ''),
+        origin: String(t.source || ''),
+        destination: String(t.dest || t.destination || ''),
+        type: String(t.type || ''),
+        popularity: t.popularity || 0,
+        runDays: Array.isArray(t.runDays) ? t.runDays : [],
+      }))
+      .filter((t) => {
+        if (!t.number || seen.has(t.number)) return false;
+        seen.add(t.number);
+        return true;
+      });
+    value = { trains, dataSource: 'RailRadar' };
+  }
+
+  const ttl = value.dataSource === 'RailCore' ? CATEGORY_CACHE_TTL : CATEGORY_FALLBACK_TTL;
+  categoryCache.set(category, { at: Date.now() - (CATEGORY_CACHE_TTL - ttl), value });
+  return value;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
 
   const url = new URL(req.url);
+  const category = url.searchParams.get('category');
+  if (category && CATEGORY_SEARCH_QUERIES[category]) {
+    return json(await fetchCategoryCandidates(category));
+  }
   const number = (url.searchParams.get('number') || '').trim();
   const date = url.searchParams.get('date') || istDate();
 

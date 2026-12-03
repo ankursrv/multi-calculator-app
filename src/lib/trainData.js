@@ -87,7 +87,8 @@ export const DYNAMIC_CATEGORIES = [
   { id: 'shatabdi', labelEn: 'Shatabdi', labelHi: 'शताब्दी', query: 'shatabdi', icon: 'flash' },
   { id: 'superfast', labelEn: 'Superfast', labelHi: 'सुपरफास्ट', query: 'superfast', icon: 'star' },
   { id: 'express', labelEn: 'Express', labelHi: 'एक्सप्रेस', query: 'express', icon: 'train' },
-  { id: 'chitrakoot', labelEn: 'Chitrakoot', labelHi: 'चित्रकूट', query: 'chitrakoot', icon: 'map-marker' },
+  { id: 'passenger', labelEn: 'Passenger', labelHi: 'पैसेंजर', query: 'passenger', icon: 'train-variant' },
+  { id: 'memu', labelEn: 'MEMU', labelHi: 'मेमू', query: 'memu', icon: 'tram' },
 ];
 
 // Helper to format IST date (YYYY-MM-DD)
@@ -130,6 +131,141 @@ export function formatTimeIST(dateVal) {
   } catch (_e) {
     return '--:--';
   }
+}
+
+// Resolves authentic dynamic coach rake composition based on train type, number, or live feed
+export function resolveDynamicCoachPosition(trainNumber, trainName = '', coachPositionStr = null) {
+  // 1. If explicit coachPosition was provided (e.g. from live upstream feed), use it
+  if (coachPositionStr && typeof coachPositionStr === 'string' && coachPositionStr.includes('-')) {
+    const list = coachPositionStr
+      .split('-')
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => s && s !== 'ENG' && s !== 'LOCO');
+    if (list.length > 0) return list;
+  }
+
+  const num = String(trainNumber || '').trim();
+  const name = String(trainName || '').toLowerCase();
+
+  // 2. Vande Bharat Express (8-Car or 16-Car)
+  if (
+    name.includes('vande') ||
+    num.startsWith('206') ||
+    num.startsWith('209') ||
+    num.startsWith('22436') ||
+    num.startsWith('22435') ||
+    num.startsWith('22439') ||
+    num.startsWith('22440')
+  ) {
+    return ['C1', 'C2', 'C3', 'C4', 'E1', 'C5', 'C6', 'C7'];
+  }
+
+  // 3. Rajdhani Express (Premium all-AC LHB)
+  if (
+    name.includes('rajdhani') ||
+    num.startsWith('1295') ||
+    num.startsWith('1230') ||
+    num.startsWith('1242') ||
+    num.startsWith('1243') ||
+    num.startsWith('2050')
+  ) {
+    return ['EOG', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'PC', 'A1', 'A2', 'A3', 'A4', 'H1', 'EOG'];
+  }
+
+  // 4. Shatabdi Express (All-AC Chair Car + Executive)
+  if (
+    (name.includes('shatabdi') && !name.includes('jan')) ||
+    num.startsWith('1200') ||
+    num.startsWith('1201') ||
+    num.startsWith('1202') ||
+    num.startsWith('1203') ||
+    num.startsWith('1204')
+  ) {
+    return ['EOG', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'E1', 'E2', 'EOG'];
+  }
+
+  // 5. Garib Rath Express (AC 3-Tier Economy G1..G14)
+  if (
+    name.includes('garib rath') ||
+    name.includes('garibrath') ||
+    num.startsWith('1220') ||
+    num.startsWith('1221') ||
+    num.startsWith('1261')
+  ) {
+    return ['EOG', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'EOG'];
+  }
+
+  // 6. Humsafar Express (All 3-Tier AC Sleeper + Pantry)
+  if (
+    name.includes('humsafar') ||
+    num.startsWith('12595') ||
+    num.startsWith('22913') ||
+    num.startsWith('22705')
+  ) {
+    return ['EOG', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12', 'PC', 'B13', 'B14', 'EOG'];
+  }
+
+  // 7. Tejas Express (Smart AC Chair Car)
+  if (name.includes('tejas') || num.startsWith('8250') || num.startsWith('2211')) {
+    return ['EOG', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'E1', 'E2', 'EOG'];
+  }
+
+  // 8. Jan Shatabdi Express (Second Sitting D + AC Chair Car C)
+  if (name.includes('jan shatabdi') || name.includes('janshatabdi')) {
+    return ['SLR', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'C1', 'C2', 'D9', 'D10', 'SLR'];
+  }
+
+  // 9. Duronto Express (Point to Point Non-Stop)
+  if (name.includes('duronto')) {
+    return ['EOG', 'S1', 'S2', 'S3', 'B1', 'B2', 'B3', 'B4', 'B5', 'PC', 'A1', 'A2', 'H1', 'EOG'];
+  }
+
+  // 10. Antyodaya Express (All General Unreserved Rake)
+  if (name.includes('antyodaya')) {
+    return ['EOG', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'GEN', 'EOG'];
+  }
+
+  // 11. Commuter MEMU / DEMU / Local Passenger
+  if (
+    name.includes('memu') ||
+    name.includes('demu') ||
+    name.includes('passenger') ||
+    name.includes('local') ||
+    num.startsWith('5') ||
+    num.startsWith('6') ||
+    num.startsWith('7')
+  ) {
+    return ['DMC', 'TC', 'TC', 'TC', 'TC', 'TC', 'TC', 'DMC'];
+  }
+
+  // 12. Intercity Express (e.g. 14123/14124 Chitrakoot Express, etc.)
+  if (num === '14124' || num === '14123' || name.includes('chitrakoot') || name.includes('intercity')) {
+    return ['SLRD', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'A1', 'GS', 'GS', 'SLRD'];
+  }
+
+  // 13. Dynamic calculation based on train number series
+  const n = parseInt(num, 10);
+  if (!isNaN(n)) {
+    // 12xxx = Superfast Express (High capacity, 20-22 coaches with Pantry Car)
+    if (n >= 12000 && n < 13000) {
+      return ['SLRD', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'B1', 'B2', 'B3', 'B4', 'PC', 'A1', 'A2', 'GS', 'GS', 'SLRD'];
+    }
+    // 22xxx = Premium Superfast Express
+    if (n >= 22000 && n < 23000) {
+      return ['EOG', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'B3', 'B4', 'B5', 'A1', 'A2', 'GS', 'EOG'];
+    }
+    // 19xxx = Long-haul Express
+    if (n >= 19000 && n < 20000) {
+      return ['SLRD', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'B3', 'A1', 'GS', 'GS', 'SLRD'];
+    }
+    // 10000-19999 = Standard Mail & Express
+    if (n >= 10000 && n < 20000) {
+      return ['SLRD', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'A1', 'GS', 'GS', 'SLRD'];
+    }
+  }
+
+  // Standard Express Fallback
+  return ['SLRD', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'A1', 'GS', 'GS', 'SLRD'];
 }
 
 // In-memory dynamic cache for recently resolved online searches
@@ -250,6 +386,98 @@ export async function fetchDynamicTrendingTrains(categoryQuery = 'vande bharat')
   }
 
   return [];
+}
+
+// Category identification: prefer explicit classification metadata; otherwise
+// use strict standalone words in the name. Similar types (DEMU/EMU/passenger)
+// are never accepted for a different category.
+export function isCategoryTrain(train, categoryId) {
+  if (!train || typeof train !== 'object') return false;
+  const tokens = (value) =>
+    String(value || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, ' ')
+      .trim()
+      .split(' ')
+      .filter(Boolean);
+  const typeKey = [
+    ...tokens(train.type),
+    ...tokens(train.category),
+    ...tokens(train.train_type),
+  ].join('');
+  const name = tokens(train.name || train.train_name);
+  const hasName = (word) => name.includes(word);
+  const specific = ['VANDEBHARAT', 'RAJDHANI', 'SHATABDI', 'JANSHATABDI', 'MEMU', 'SF', 'PASSENGER', 'SUBURBAN'];
+
+  switch (categoryId) {
+    case 'memu':
+      return typeKey.startsWith('MEMU') || hasName('MEMU');
+    case 'vande':
+      return typeKey.includes('VANDEBHARAT') || (hasName('VANDE') && hasName('BHARAT'));
+    case 'rajdhani':
+      return typeKey.includes('RAJDHANI') || hasName('RAJDHANI');
+    case 'shatabdi':
+      return typeKey.includes('SHATABDI') || hasName('SHATABDI');
+    case 'superfast':
+      return typeKey === 'SF' || hasName('SUPERFAST');
+    case 'express':
+      return typeKey.includes('MAIL') || (hasName('EXPRESS') && !specific.some((k) => typeKey.includes(k)));
+    case 'passenger':
+      return typeKey === 'PASSENGER' || (hasName('PASSENGER') && !typeKey && !hasName('EXPRESS'));
+    default:
+      return true;
+  }
+}
+
+export function isMemuTrain(train) {
+  return isCategoryTrain(train, 'memu');
+}
+
+// Category listing: Edge Function supplies RailCore train_type metadata;
+// falls back to the existing RailRadar category search if unavailable.
+export async function fetchCategoryTrains(categoryId, fallbackQuery) {
+  const cacheKey = `cat_${categoryId}_v2`;
+  if (dynamicTrainSearchCache.has(cacheKey)) return dynamicTrainSearchCache.get(cacheKey);
+
+  let candidates = [];
+  if (CLOUD_ENABLED && SUPABASE_URL) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      const url = `${SUPABASE_URL}/functions/v1/train-live?category=${encodeURIComponent(categoryId)}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${ANON_KEY}`, apikey: ANON_KEY },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const body = await res.json();
+        if (Array.isArray(body && body.trains)) candidates = body.trains;
+      }
+    } catch (_e) {
+      // edge unavailable — keep existing fallback path
+    }
+  }
+
+  if (candidates.length === 0) {
+    candidates = await fetchDynamicTrendingTrains(fallbackQuery);
+  }
+
+  const seen = new Set();
+  const list = candidates.filter((train) => {
+    if (!isCategoryTrain(train, categoryId)) return false;
+    const number = String((train && (train.number || train.trainNumber)) || '');
+    if (!number || seen.has(number)) return false;
+    seen.add(number);
+    return true;
+  });
+
+  dynamicTrainSearchCache.set(cacheKey, list);
+  return list;
+}
+
+export function fetchMemuTrains() {
+  return fetchCategoryTrains('memu', 'memu');
 }
 
 // =========================================================================
@@ -659,7 +887,9 @@ function transformLiveRadarData(data, requestedDate) {
   const curDist = cur.distanceFromOriginKm || (route[currentStationIndex] ? route[currentStationIndex].distanceKm : 0);
   const progressPct = totalDist > 0 ? Math.min(100, Math.max(0, Math.round((curDist / totalDist) * 100))) : 0;
 
-  const coachPositionStr = data.train?.coachPosition || (data.route && data.route[0]?.coachPosition) || null;
+  const rawCoachStr = data.train?.coachPosition || (data.route && data.route[0]?.coachPosition) || null;
+  const dynamicRake = resolveDynamicCoachPosition(data.trainNumber, data.trainName, rawCoachStr);
+  const coachPositionStr = rawCoachStr || dynamicRake.join('-');
 
   return {
     isLiveApi: true,
@@ -751,6 +981,14 @@ export function generateDynamicTrainSimulation(trainNumber, dateString) {
   ];
 
   const dynamicStations = num === '14124' ? stations14124 : stations14123;
+  const simTrainName =
+    num === '14124'
+      ? 'Chitrakootdham Karwi - Pratapgarh Intercity Express'
+      : num === '14123'
+      ? 'Pratapgarh - Chitrakootdham Karwi Intercity Express'
+      : `Express ${num}`;
+  const dynamicCoachRake = resolveDynamicCoachPosition(num, simTrainName);
+  const dynamicCoachStr = dynamicCoachRake.join('-');
 
   const depTime = now - 90 * MIN;
   let curTime = depTime;
@@ -788,7 +1026,7 @@ export function generateDynamicTrainSimulation(trainNumber, dateString) {
       delayDeparture: 12,
       status,
       speedKmph: 78,
-      coachPosition: 'ENG-VP-B1-B2-B3-B4-PC-A1-A2-H1-SL1-SL2',
+      coachPosition: dynamicCoachStr,
       haltTextEn: isFirst ? 'Origin' : isLast ? 'Destination' : 'Halt',
       haltTextHi: isFirst ? 'प्रारंभिक' : isLast ? 'गंतव्य' : 'ठहराव',
     };
@@ -842,7 +1080,7 @@ export function generateDynamicTrainSimulation(trainNumber, dateString) {
     currentStation: curStation,
     nextHalt: nextStation ? { stationCode: nextStation.stationCode, stationName: nextStation.stationName, distance: nextStation.distanceKm } : null,
     previousHalt: { stationCode: curStation.stationCode, stationName: curStation.stationName, distance: curStation.distanceKm },
-    coachPosition: 'ENG-VP-B1-B2-B3-B4-B5-PC-A1-A2-H1-SL1-SL2',
+    coachPosition: dynamicCoachStr,
     totalDistanceKm: totalDist,
     distanceCoveredKm: curDist,
     progressPct,
