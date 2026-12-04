@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import DrawerSlideModal from './DrawerSlideModal';
+import PlaceOrderButton from './PlaceOrderButton';
 import { useAuth } from '../context/AuthContext';
 import {
   fetchStockQuoteAndHistory,
@@ -26,13 +27,21 @@ import {
 
 const ACTION_OPTIONS = ['Buy', 'Sell'];
 
-export default function PaperTradingModal({ visible, onClose, onOpenOrderReport }) {
+export default function PaperTradingModal({
+  visible,
+  onClose,
+  onOpenOrderReport,
+  initialDraft = null,
+  disableBackHandler = false,
+  layerIndex = 0,
+  activationKey = 0,
+}) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
 
   // Stock Search + Autocomplete List
   const [stockQuery, setStockQuery] = useState('');
-  const [selectedStock, setSelectedStock] = useState(null); // { symbol, name, mcId, exchange }
+  const [selectedStock, setSelectedStock] = useState(null); // { symbol, name, mcId, detectedExchange }
   const [stockSuggestions, setStockSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [searchingStocks, setSearchingStocks] = useState(false);
@@ -45,6 +54,31 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
   const [loadingPrice, setLoadingPrice] = useState(false);
   const [triggerPrice, setTriggerPrice] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
+  const [appliedDraftNonce, setAppliedDraftNonce] = useState(0);
+
+  // Apply pre-filled Sell draft when opened from Holdings (React render-phase prop sync)
+  if (initialDraft && initialDraft.nonce && initialDraft.nonce !== appliedDraftNonce) {
+    setAppliedDraftNonce(initialDraft.nonce);
+    const hasSym = Boolean(initialDraft.symbol && String(initialDraft.symbol).trim());
+    const cleanSym = hasSym ? String(initialDraft.symbol).trim() : '';
+    setStockQuery(cleanSym);
+    setSelectedStock(
+      hasSym
+        ? {
+            symbol: cleanSym,
+            name: initialDraft.stockName || cleanSym,
+            detectedExchange: initialDraft.exchange || 'NSE',
+          }
+        : null
+    );
+    setAction(initialDraft.action === 'Sell' ? 'Sell' : 'Buy');
+    setActionDropdownOpen(false);
+    setQuantity(initialDraft.quantity ? String(initialDraft.quantity) : '');
+    setMarketPrice(initialDraft.marketPrice ? String(initialDraft.marketPrice) : '');
+    setTriggerPrice('');
+    setShowSuggestions(false);
+    setStockSuggestions([]);
+  }
 
   // Live stock list search while typing in "Stock"
   useEffect(() => {
@@ -60,7 +94,6 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
       const isBseCode = /^\d{6}$/.test(trimmed);
       const list = await searchIndianStocks(trimmed, isBseCode ? 'BSE' : 'NSE');
       if (!alive) return;
-      // Show NSE / BSE options cleanly in list
       const enriched = list.slice(0, 8).map((item) => ({
         ...item,
         detectedExchange: isBseCode || item.bseCode === trimmed ? 'BSE' : 'NSE',
@@ -76,7 +109,7 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
     };
   }, [stockQuery, selectedStock, visible]);
 
-  // Helper to fetch live market price for selected stock
+  // Fetch live market price for selected stock
   const loadStockMarketPrice = useCallback(async (stockItem) => {
     if (!stockItem?.symbol) return;
     const targetExch = stockItem.detectedExchange || 'NSE';
@@ -121,15 +154,45 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
     const sym = selectedStock?.symbol || stockQuery.trim().toUpperCase();
     const sName = selectedStock?.name || sym;
     const targetExchange = selectedStock?.detectedExchange || 'NSE';
+    const hasTrigger = Number(triggerPrice) > 0;
+
+    let livePriceToUse = marketPrice;
+    let prevClose = 0;
+    let dayChange = 0;
+    let dayChangePct = 0;
+
+    // If user leaves Trigger Price blank, execute immediately at latest live market price
+    if (!hasTrigger && sym) {
+      try {
+        const quote = await fetchStockQuoteAndHistory(sym, targetExchange, {
+          range: '1mo',
+          interval: '1d',
+          forceRefresh: true,
+          mcId: selectedStock?.mcId || '',
+        });
+        if (quote && !quote.error && quote.price > 0) {
+          livePriceToUse = quote.price;
+          prevClose = quote.previousClose || 0;
+          dayChange = quote.change || 0;
+          dayChangePct = quote.changePct || 0;
+        }
+      } catch (_e) {
+        // Fallback to currently displayed marketPrice
+      }
+    }
 
     const record = buildTradeOrderRecord({
       exchange: targetExchange,
       symbol: sym,
       stockName: sName,
+      mcId: selectedStock?.mcId || '',
       action,
       quantity,
-      marketPrice,
+      marketPrice: livePriceToUse,
       triggerPrice,
+      previousClose: prevClose,
+      dayChange,
+      dayChangePct,
     });
 
     await appendOrderReport(userScope, record);
@@ -156,7 +219,13 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
   ]);
 
   return (
-    <DrawerSlideModal visible={visible} onClose={onClose}>
+    <DrawerSlideModal
+      visible={visible}
+      onClose={onClose}
+      disableBackHandler={disableBackHandler}
+      layerIndex={layerIndex}
+      activationKey={activationKey}
+    >
       <View style={[styles.root, { paddingTop: insets.top }]}>
         {/* Header */}
         <LinearGradient
@@ -193,52 +262,53 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
           </TouchableOpacity>
         </LinearGradient>
 
+        {/* Full-Screen Body Container from Header down to Bottom Bar */}
         <ScrollView
           style={styles.scroll}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom + 24, 36) },
-          ]}
+          contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* Order Form — Clean Underline Layout & 2-Column Grid */}
-          <View style={styles.card}>
+          <View style={styles.fullBody}>
             {/* Stock Search Field */}
             <View style={styles.fieldBlock}>
               <Text style={styles.fieldLabel}>Stock</Text>
-              <View style={styles.underlineInputRow}>
-                <Ionicons name="search" size={16} color="#94A3B8" style={{ marginRight: 8 }} />
-                <TextInput
-                  style={styles.underlineTextInput}
-                  value={stockQuery}
-                  onChangeText={(val) => {
-                    setStockQuery(val);
-                    setSelectedStock(null);
-                    if (!val.trim()) {
-                      setShowSuggestions(false);
-                      setStockSuggestions([]);
-                      setMarketPrice('');
-                    }
-                  }}
-                  placeholder="Search stock name or symbol"
-                  placeholderTextColor={Colors.placeholderHint}
-                  autoCapitalize="characters"
-                />
-                {searchingStocks ? (
-                  <ActivityIndicator size="small" color="#34D399" />
-                ) : stockQuery.length > 0 ? (
-                  <TouchableOpacity onPress={handleClearForm} hitSlop={HIT_SLOP}>
-                    <Ionicons name="close-circle" size={17} color="#64748B" />
-                  </TouchableOpacity>
+              <View style={styles.underlineInputBox}>
+                <View style={styles.underlineInputRow}>
+                  {stockQuery.trim().length === 0 ? (
+                    <Ionicons name="search" size={16} color="#94A3B8" style={{ marginRight: 8 }} />
+                  ) : null}
+                  <TextInput
+                    style={styles.underlineTextInput}
+                    value={stockQuery}
+                    onChangeText={(val) => {
+                      setStockQuery(val);
+                      setSelectedStock(null);
+                      if (!val.trim()) {
+                        setShowSuggestions(false);
+                        setStockSuggestions([]);
+                        setMarketPrice('');
+                      }
+                    }}
+                    placeholder="Search stock name or symbol"
+                    placeholderTextColor={Colors.placeholderHint}
+                    autoCapitalize="characters"
+                  />
+                  {searchingStocks ? (
+                    <ActivityIndicator size="small" color="#34D399" />
+                  ) : stockQuery.length > 0 ? (
+                    <TouchableOpacity onPress={handleClearForm} hitSlop={HIT_SLOP}>
+                      <Ionicons name="close-circle" size={17} color="#64748B" />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                {selectedStock?.symbol ? (
+                  <Text style={styles.selectedStockSub} numberOfLines={1}>
+                    {selectedStock.name} · {selectedStock.detectedExchange || 'NSE'}
+                  </Text>
                 ) : null}
               </View>
-
-              {selectedStock ? (
-                <Text style={styles.selectedStockSub} numberOfLines={1}>
-                  {selectedStock.name} · {selectedStock.detectedExchange || 'NSE'}
-                </Text>
-              ) : null}
 
               {/* Instant Autocomplete Stock List */}
               {showSuggestions && stockSuggestions.length > 0 && (
@@ -265,7 +335,7 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
 
             {/* 2-Column Grid: Action & Quantity | Price & Trigger Price */}
             <View style={styles.grid2}>
-              {/* Action Dropdown (Default Buy) */}
+              {/* Action Dropdown (Default Buy — no dot, semibold font) */}
               <View style={styles.gridCell}>
                 <Text style={styles.fieldLabel}>Action</Text>
                 <TouchableOpacity
@@ -273,22 +343,14 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
                   onPress={() => setActionDropdownOpen((prev) => !prev)}
                   activeOpacity={0.82}
                 >
-                  <View style={styles.dropdownLeft}>
-                    <View
-                      style={[
-                        styles.actionDot,
-                        { backgroundColor: action === 'Sell' ? '#EF4444' : '#10B981' },
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        styles.dropdownTriggerText,
-                        { color: action === 'Sell' ? '#FCA5A5' : '#34D399' },
-                      ]}
-                    >
-                      {action}
-                    </Text>
-                  </View>
+                  <Text
+                    style={[
+                      styles.dropdownTriggerText,
+                      { color: action === 'Sell' ? '#FB7185' : '#34D399' },
+                    ]}
+                  >
+                    {action}
+                  </Text>
                   <Ionicons
                     name={actionDropdownOpen ? 'chevron-up' : 'chevron-down'}
                     size={16}
@@ -314,7 +376,7 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
                           <Text
                             style={[
                               styles.actionOptionText,
-                              { color: isSell ? '#FCA5A5' : '#34D399' },
+                              { color: isSell ? '#FB7185' : '#34D399' },
                             ]}
                           >
                             {opt}
@@ -369,42 +431,27 @@ export default function PaperTradingModal({ visible, onClose, onOpenOrderReport 
                 />
               </View>
             </View>
-
-            {/* Horizontal Buttons: CLEAR & PLACE ORDER (Both UPPERCASE) */}
-            <View style={styles.actionBtnRow}>
-              <TouchableOpacity
-                style={styles.clearBtn}
-                onPress={handleClearForm}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.clearBtnText}>CLEAR</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.placeOrderBtn,
-                  action === 'Sell' && styles.placeOrderBtnSell,
-                ]}
-                onPress={handlePlaceOrder}
-                disabled={placingOrder}
-                activeOpacity={0.85}
-              >
-                {placingOrder ? (
-                  <ActivityIndicator size="small" color="#030712" />
-                ) : (
-                  <Text
-                    style={[
-                      styles.placeOrderText,
-                      action === 'Sell' && styles.placeOrderTextSell,
-                    ]}
-                  >
-                    PLACE ORDER
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
           </View>
         </ScrollView>
+
+        {/* Sticky Bottom Action Bar — Horizontal CLEAR & PLACE ORDER */}
+        <View style={[styles.actionBar, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
+          <TouchableOpacity
+            style={styles.clearBtn}
+            onPress={handleClearForm}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.clearBtnText}>CLEAR</Text>
+          </TouchableOpacity>
+
+          <PlaceOrderButton
+            side={action}
+            onPress={handlePlaceOrder}
+            loading={placingOrder}
+            label="PLACE ORDER"
+            style={{ flex: 1 }}
+          />
+        </View>
       </View>
     </DrawerSlideModal>
   );
@@ -445,18 +492,18 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+    backgroundColor: Colors.bgSecondary,
   },
   scrollContent: {
-    paddingHorizontal: 14,
-    paddingTop: 16,
+    flexGrow: 1,
   },
-  card: {
+  fullBody: {
+    flex: 1,
+    paddingHorizontal: 18,
+    paddingTop: 20,
+    paddingBottom: 24,
+    gap: 22,
     backgroundColor: Colors.bgSecondary,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: Colors.cardBorder,
-    gap: 18,
   },
   fieldBlock: {
     width: '100%',
@@ -472,12 +519,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  underlineInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  underlineInputBox: {
     borderBottomWidth: 1.5,
     borderBottomColor: Colors.cardBorder,
     paddingVertical: 8,
+  },
+  underlineInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   underlineTextInput: {
     flex: 1,
@@ -487,10 +536,10 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   selectedStockSub: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#34D399',
-    marginTop: 6,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    marginTop: 4,
   },
   suggestionsBox: {
     marginTop: 8,
@@ -529,7 +578,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 18,
+    rowGap: 22,
   },
   gridCell: {
     width: '47%',
@@ -542,19 +591,9 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.cardBorder,
     paddingVertical: 9,
   },
-  dropdownLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  actionDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
   dropdownTriggerText: {
     fontSize: 14.5,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   actionDropdownList: {
     marginTop: 6,
@@ -578,7 +617,7 @@ const styles = StyleSheet.create({
   },
   actionOptionText: {
     fontSize: 13.5,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   underlineInput: {
     borderBottomWidth: 1.5,
@@ -588,43 +627,29 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '700',
   },
-  actionBtnRow: {
+  actionBar: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 6,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    backgroundColor: Colors.bgDark,
+    borderTopWidth: 1,
+    borderTopColor: Colors.cardBorder,
   },
   clearBtn: {
     flex: 1,
-    backgroundColor: 'rgba(30, 41, 59, 0.85)',
-    borderRadius: 10,
-    paddingVertical: 12,
+    height: 48,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)',
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   clearBtnText: {
     fontSize: 13.5,
-    fontWeight: '900',
-    color: '#CBD5E1',
-    letterSpacing: 0.6,
-  },
-  placeOrderBtn: {
-    flex: 1.4,
-    backgroundColor: '#10B981',
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeOrderBtnSell: {
-    backgroundColor: '#EF4444',
-  },
-  placeOrderText: {
-    fontSize: 13.5,
-    fontWeight: '900',
-    color: '#030712',
-    letterSpacing: 0.6,
-  },
-  placeOrderTextSell: {
-    color: '#FFFFFF',
+    fontWeight: '800',
+    color: '#94A3B8',
+    letterSpacing: 0.8,
   },
 });

@@ -262,6 +262,7 @@ async function fetchMoneycontrolStockAndHistory(cleanSymbol, exchange = 'NSE', m
     sector: stockMeta.sector || qData?.newSubsector || 'Indian Equity',
     currency: 'INR',
     price: currentPrice,
+    open: toNum(qData?.OPN, lastBar?.open || currentPrice),
     previousClose,
     change,
     changePct,
@@ -341,6 +342,10 @@ function parseYahooChartResponse(json, cleanSymbol, exchange) {
     sector: stockMeta.sector || 'Indian Equity',
     currency: meta.currency || 'INR',
     price: currentPrice,
+    open:
+      typeof meta.regularMarketOpen === 'number' && meta.regularMarketOpen > 0
+        ? meta.regularMarketOpen
+        : lastBar?.open || currentPrice,
     previousClose,
     change,
     changePct,

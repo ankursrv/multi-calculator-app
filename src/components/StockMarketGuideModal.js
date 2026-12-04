@@ -77,14 +77,26 @@ function GuideSectionCard({ icon, accent = '#34D399', tag, title, children }) {
   );
 }
 
-export default function StockMarketGuideModal({ visible, onClose }) {
+export default function StockMarketGuideModal({
+  visible,
+  onClose,
+  disableBackHandler = false,
+  layerIndex = 0,
+  activationKey = 0,
+}) {
   const insets = useSafeAreaInsets();
   const [filter, setFilter] = useState('all');
 
   const showSection = (id) => filter === 'all' || filter === id;
 
   return (
-    <DrawerSlideModal visible={visible} onClose={onClose}>
+    <DrawerSlideModal
+      visible={visible}
+      onClose={onClose}
+      disableBackHandler={disableBackHandler}
+      layerIndex={layerIndex}
+      activationKey={activationKey}
+    >
       <View style={[styles.root, { paddingTop: insets.top }]}>
         {/* Sticky Header */}
         <LinearGradient
@@ -211,7 +223,7 @@ export default function StockMarketGuideModal({ visible, onClose }) {
                   />
                   <BulletItem
                     title="Market Status Pill (IST)"
-                    desc="MARKET OPEN (Mon–Fri, 09:15 – 15:30 IST, Green dot), PRE-OPEN SESSION (09:00 – 09:15 IST), ya MARKET CLOSED / CLOSED · WEEKEND (Yellow dot)."
+                    desc="MARKET OPEN (Mon–Fri, 09:15 – 15:30 IST, Green dot), PRE-OPEN SESSION (09:00 – 09:15 IST, Amber dot), ya MARKET CLOSED / CLOSED · WEEKEND (Grey dot)."
                   />
                 </NumberedBlock>
 
@@ -412,6 +424,54 @@ export default function StockMarketGuideModal({ visible, onClose }) {
 
               <NumberedBlock num="5" title="Portfolio Risk & Exposure Monitor">
                 <BulletItem desc="Tracked positions ka Total Exposure (₹ & %), Open Capital at Risk (Heat %), aur Remaining Risk Cap dikhata hai. Trash icon (🗑️) se position hata sakte hain." />
+              </NumberedBlock>
+            </GuideSectionCard>
+          )}
+
+          {/* RISK LAB EXAMPLE: HDFCBANK */}
+          {showSection('risk') && (
+            <GuideSectionCard
+              icon="calculator-variant"
+              accent="#F59E0B"
+              tag="EXAMPLE · HDFCBANK"
+              title="HDFCBANK se Risk Lab Step-by-Step Kaise Use Karein?"
+            >
+              <Text style={styles.introNote}>
+                Example numbers ke saath samjhein (app mein live CMP aur ATR auto-sync hote hain):
+              </Text>
+
+              <NumberedBlock num="0" title="Pehle HDFCBANK Select Karein">
+                <BulletItem desc="Stock Market screen par Search ya AI Analysis tab mein HDFCBANK kholein. Isse live price (CMP), ATR, Stop Loss aur Targets Risk Lab mein placeholder ke roop mein auto-sync ho jaate hain. Ab Risk Lab tab par tap karein." />
+              </NumberedBlock>
+
+              <NumberedBlock num="1" title="Capital & Risk Parameters Set Karein">
+                <BulletItem title="Trading Capital (₹)" desc="100000 (₹1,00,000)" />
+                <BulletItem title="Risk / Trade (%)" desc="1.0 → Ek trade mein max loss ₹1,000" />
+                <BulletItem title="Max Daily Loss (%)" desc="3.0 → Max Daily Loss Limit: ₹3,000 (Stop-Out Trades / Day: 3 Losses — din mein 3 SL hit ho jayein to aage trade na karein)" />
+                <BulletItem title="Max Portfolio Risk (%)" desc="6.0 (saare open trades ka total risk ₹6,000 se zyada na ho)" />
+              </NumberedBlock>
+
+              <NumberedBlock num="2" title="Position Size Calculator (Kitne Shares Buy Karein?)">
+                <BulletItem title="Inputs" desc="Entry Price (₹) = 1700, Stop Loss (₹) = 1600 (per-share risk = ₹100)" />
+                <BulletItem title="Optimal Qty" desc="10 Shares (₹1,000 risk budget ÷ ₹100 per-share risk)" />
+                <BulletItem title="Capital Used" desc="₹17,000 (17%) · Risk Amount: ₹1,000 (single stock max 25% capital cap ke andar)" />
+              </NumberedBlock>
+
+              <NumberedBlock num="3" title="Stop Loss Calculator (Sahi SL Price Nikalein)">
+                <BulletItem title="% Risk" desc="BUY side par Entry = 1700, Risk (%) = 2 → Calculated Stop Loss = ₹1,666.00 (Distance: ₹34.00 / 2%)" />
+                <BulletItem title="ATR Multi" desc="HDFCBANK ke live daily ATR ko multiplier (e.g. 1.5) se multiply karke SL nikaalta hai" />
+                <BulletItem title="Max ₹ Loss" desc="Max loss (e.g. ₹1,000) ÷ quantity ke hisaab se exact SL distance calculate karta hai" />
+              </NumberedBlock>
+
+              <NumberedBlock num="4" title="Risk / Reward Calculator (Trade Lene Layak Hai ya Nahi?)">
+                <BulletItem title="Inputs" desc="Entry = 1700, Stop Loss = 1600, Target 1 = 1900, Target 2 = 2000, Quantity = 10" />
+                <BulletItem title="R:R (T1 / T2)" desc="1:2 / 1:3 (R:R >= 1.5 hone par green — achha setup)" />
+                <BulletItem title="Est. Profit / Loss" desc="+₹2,000 / -₹1,000 · Breakeven Win%: 33.33% (10 mein se 4 trades sahi gayin to bhi profit)" />
+              </NumberedBlock>
+
+              <NumberedBlock num="5" title="Portfolio Monitor & Trade Order Execution">
+                <BulletItem title="Add to Risk Lab Portfolio" desc="AI Analysis tab mein Smart Trade Plan ke neeche button daba kar HDFCBANK track karein — yahan Heat %, Total Exposure, aur Remaining Risk Cap dikhega." />
+                <BulletItem title="Trade Order" desc="Risk Lab se nikle Optimal Qty aur Entry/Trigger level ke base par Hamburger (☰) → Trade Order mein jaakar Buy/Sell place karein." />
               </NumberedBlock>
             </GuideSectionCard>
           )}

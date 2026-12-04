@@ -73,10 +73,27 @@ export const INDIAN_STOCKS = [
   { symbol: 'BANKBARODA', name: 'Bank of Baroda', sector: 'PSU Banking', bseCode: '532134', mcId: 'BOB' },
   { symbol: 'VEDL', name: 'Vedanta Ltd', sector: 'Metals & Mining', bseCode: '500295', mcId: 'SG' },
   { symbol: 'DLF', name: 'DLF Ltd', sector: 'Real Estate', bseCode: '532868', mcId: 'D04' },
+  { symbol: 'NHPC', name: 'NHPC Ltd', sector: 'Power & Utilities', bseCode: '533098', mcId: '' },
 ];
 
-// Core liquid symbols scanned for Market Overview & Automated Scanner
-export const MARKET_SCAN_SYMBOLS = INDIAN_STOCKS.slice(0, 20).map((s) => s.symbol);
+// Core liquid symbols scanned for Market Overview, Automated Scanner & Daily Intraday Picks
+// (includes blue-chips plus liquid stocks under ₹500)
+export const MARKET_SCAN_SYMBOLS = Array.from(
+  new Set([
+    ...INDIAN_STOCKS.slice(0, 20).map((s) => s.symbol),
+    'ONGC',
+    'COALINDIA',
+    'TATASTEEL',
+    'WIPRO',
+    'BEL',
+    'JIOFIN',
+    'TATAPOWER',
+    'PNB',
+    'BANKBARODA',
+    'VEDL',
+    'NHPC',
+  ])
+);
 
 export function toExchangeSymbol(symbol, exchange = 'NSE') {
   const clean = String(symbol || '')

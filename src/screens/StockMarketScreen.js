@@ -17,6 +17,7 @@ import { HIT_SLOP } from '../theme/touch';
 import ScreenHeader from '../components/ScreenHeader';
 import StockMiniChart from '../components/StockMiniChart';
 import { useAuth } from '../context/AuthContext';
+import { useDrawer } from '../context/DrawerContext';
 import { useLanguage } from '../context/LanguageContext';
 import { INDIAN_STOCKS } from '../data/indianStocks';
 import {
@@ -27,11 +28,13 @@ import {
 } from '../lib/stockMarketApi';
 import {
   DEFAULT_RISK_CONFIG,
+  analyzeIntradayGuide,
   analyzeStockTechnicals,
   calculatePortfolioRisk,
   calculatePositionSize,
   calculateRiskReward,
   calculateStopLossLevel,
+  runIntradayPicksScanner,
   runStockScanner,
 } from '../lib/technicalAnalysisEngine';
 
@@ -39,6 +42,7 @@ const TABS = [
   { id: 'overview', label: 'Overview', icon: 'view-dashboard-outline' },
   { id: 'search', label: 'Search', icon: 'magnify' },
   { id: 'analysis', label: 'AI Analysis', icon: 'robot-outline' },
+  { id: 'intraday', label: 'Intraday', icon: 'flash-outline' },
   { id: 'scanner', label: 'Scanner', icon: 'radar' },
   { id: 'risk', label: 'Risk Lab', icon: 'shield-check-outline' },
 ];
@@ -89,9 +93,39 @@ const getSignalPalette = (signal) => {
   }
 };
 
+// Market status pill palette (tone from getIndianMarketStatus)
+// open = emerald (live), pre = amber (about to open), closed = neutral slate (inactive)
+const STATUS_TONES = {
+  open: {
+    pill: {
+      backgroundColor: 'rgba(16, 185, 129, 0.14)',
+      borderColor: 'rgba(16, 185, 129, 0.45)',
+    },
+    dot: '#10B981',
+    text: '#34D399',
+  },
+  pre: {
+    pill: {
+      backgroundColor: 'rgba(245, 158, 11, 0.12)',
+      borderColor: 'rgba(245, 158, 11, 0.38)',
+    },
+    dot: '#F59E0B',
+    text: '#FBBF24',
+  },
+  closed: {
+    pill: {
+      backgroundColor: 'rgba(148, 163, 184, 0.10)',
+      borderColor: 'rgba(148, 163, 184, 0.32)',
+    },
+    dot: '#94A3B8',
+    text: '#CBD5E1',
+  },
+};
+
 export default function StockMarketScreen({ onBack }) {
   const { userScope } = useAuth();
   const { t } = useLanguage();
+  const drawer = useDrawer();
   const { width: screenWidth } = useWindowDimensions();
 
   const watchlistStorageKey = `@stock_watchlist_v1_${userScope}`;
@@ -122,6 +156,8 @@ export default function StockMarketScreen({ onBack }) {
 
   // Scanner filter
   const [scannerFilter, setScannerFilter] = useState('ALL');
+  const [intradayDropdownOpen, setIntradayDropdownOpen] = useState(false);
+  const [intradayPickFilter, setIntradayPickFilter] = useState('ALL'); // 'ALL' | 'UNDER500'
 
   // Risk Management configuration + calculators + portfolio positions
   const [riskConfig, setRiskConfig] = useState(DEFAULT_RISK_CONFIG);
@@ -396,6 +432,16 @@ export default function StockMarketScreen({ onBack }) {
     [portfolioPositions, riskConfig]
   );
 
+  const intradayGuide = useMemo(
+    () => analyzeIntradayGuide(analysis, selectedQuote),
+    [analysis, selectedQuote]
+  );
+
+  const intradayPicks = useMemo(() => {
+    if (!overview?.stocks?.length) return [];
+    return runIntradayPicksScanner(overview.stocks, riskConfig);
+  }, [overview, riskConfig]);
+
   // Displayed list in Search tab
   const displayedSearchList = useMemo(() => {
     if (searchFilter === 'WATCHLIST') {
@@ -419,58 +465,49 @@ export default function StockMarketScreen({ onBack }) {
   // RENDER HELPERS
   // =========================================================================
 
-  const renderExchangeBar = () => (
-    <View style={styles.topControlBar}>
-      {/* NSE / BSE Switch */}
-      <View style={styles.exchangeSwitch}>
-        {['NSE', 'BSE'].map((ex) => {
-          const active = exchange === ex;
-          return (
-            <TouchableOpacity
-              key={ex}
-              onPress={() => {
-                if (ex !== exchange) {
-                  setLoadingOverview(true);
-                  setLoadingAnalysis(true);
-                  setExchange(ex);
-                }
-              }}
-              style={[styles.exchangeBtn, active && styles.exchangeBtnActive]}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.exchangeBtnText, active && styles.exchangeBtnTextActive]}>
-                {ex}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+  const renderExchangeBar = () => {
+    const statusTone = STATUS_TONES[marketStatus.tone] || STATUS_TONES.closed;
 
-      {/* Market Open / Closed Status Pill */}
-      <View
-        style={[
-          styles.marketStatusPill,
-          marketStatus.isOpen ? styles.marketOpenPill : styles.marketClosedPill,
-        ]}
-      >
-        <View
-          style={[
-            styles.statusDot,
-            { backgroundColor: marketStatus.isOpen ? '#10B981' : '#F59E0B' },
-          ]}
-        />
-        <Text
-          style={[
-            styles.marketStatusText,
-            { color: marketStatus.isOpen ? '#34D399' : '#FCD34D' },
-          ]}
-          numberOfLines={1}
-        >
-          {marketStatus.label}
-        </Text>
+    return (
+      <View style={styles.topControlBar}>
+        {/* NSE / BSE Switch */}
+        <View style={styles.exchangeSwitch}>
+          {['NSE', 'BSE'].map((ex) => {
+            const active = exchange === ex;
+            return (
+              <TouchableOpacity
+                key={ex}
+                onPress={() => {
+                  if (ex !== exchange) {
+                    setLoadingOverview(true);
+                    setLoadingAnalysis(true);
+                    setExchange(ex);
+                  }
+                }}
+                style={[styles.exchangeBtn, active && styles.exchangeBtnActive]}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.exchangeBtnText, active && styles.exchangeBtnTextActive]}>
+                  {ex}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Market Open / Pre-Open / Closed Status Pill */}
+        <View style={[styles.marketStatusPill, statusTone.pill]}>
+          <View style={[styles.statusDot, { backgroundColor: statusTone.dot }]} />
+          <Text
+            style={[styles.marketStatusText, { color: statusTone.text }]}
+            numberOfLines={1}
+          >
+            {marketStatus.label}
+          </Text>
+        </View>
       </View>
-    </View>
-  );
+    );
+  };
 
   const renderTabBar = () => (
     <ScrollView
@@ -936,7 +973,7 @@ export default function StockMarketScreen({ onBack }) {
               </View>
 
               <View style={styles.priceHeroRow}>
-                <View>
+                <View style={styles.priceHeroLeft}>
                   <Text style={styles.cmpBig}>{formatINR(analysis.cmp)}</Text>
                   <Text style={[styles.cmpChange, { color: up ? '#34D399' : '#F87171' }]}>
                     {up ? '▲ +' : '▼ '}
@@ -1621,6 +1658,379 @@ export default function StockMarketScreen({ onBack }) {
     </View>
   );
 
+  const renderIntradayTab = () => {
+    const up = (analysis.change || 0) >= 0;
+
+    return (
+      <View style={styles.sectionStack}>
+        {loadingAnalysis ? (
+          <View style={[styles.card, styles.loadingBlock]}>
+            <ActivityIndicator size="large" color="#10B981" />
+            <Text style={styles.loadingText}>
+              Loading intraday levels for {selectedSymbol} ({exchange})...
+            </Text>
+          </View>
+        ) : analysis.insufficientData || !intradayGuide ? (
+          <View style={styles.errorBox}>
+            <Ionicons name="alert-circle-outline" size={22} color="#F59E0B" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.errorTitle}>
+                {selectedQuote?.error ? 'Market Feed Error' : 'Insufficient Data'}
+              </Text>
+              <Text style={styles.errorDesc}>
+                {selectedQuote?.errorMessage || analysis.explanations?.[0]}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => loadSelectedStock(selectedSymbol, exchange, true)}
+            >
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            {/* Compact Live Stock Strip + OHLC / 52W Grid (Borderless) */}
+            <LinearGradient
+              colors={['#0F172A', '#111C2E', '#0B1324']}
+              style={styles.analysisHeroCard}
+            >
+              <View style={styles.priceHeroRow}>
+                <View style={styles.priceHeroLeft}>
+                  <View style={styles.moverTitleRow}>
+                    <Text style={styles.heroSymbol}>{analysis.symbol}</Text>
+                    <View style={styles.miniExTag}>
+                      <Text style={styles.miniExText}>{analysis.exchange}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.heroCompany} numberOfLines={1}>
+                    {analysis.name}
+                  </Text>
+                </View>
+
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.cmpBig}>{formatINR(analysis.cmp)}</Text>
+                  <Text style={[styles.cmpChange, { color: up ? '#34D399' : '#F87171' }]}>
+                    {up ? '▲ +' : '▼ '}
+                    {analysis.change.toFixed(2)} ({up ? '+' : ''}
+                    {analysis.changePct.toFixed(2)}%)
+                  </Text>
+                </View>
+              </View>
+
+              {/* Divider border between stock price header and OHLC grid */}
+              <View style={styles.intradaySectionDivider} />
+
+              {/* 2-Column Borderless Parallel Grid inside Top Card */}
+              <View style={styles.intradayOhlcGrid}>
+                <View style={styles.intradayOhlcCol}>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      Open
+                    </Text>
+                    <Text style={styles.intradayRowVal} numberOfLines={1}>
+                      {formatINR(intradayGuide.dayOpen)}
+                    </Text>
+                  </View>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      High
+                    </Text>
+                    <Text style={styles.intradayRowVal} numberOfLines={1}>
+                      {formatINR(intradayGuide.dayHigh)}
+                    </Text>
+                  </View>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      52 Week High
+                    </Text>
+                    <Text style={styles.intradayRowVal} numberOfLines={1}>
+                      {intradayGuide.week52High ? formatINR(intradayGuide.week52High) : '--'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.intradayOhlcCol}>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      Prev. Close
+                    </Text>
+                    <Text style={styles.intradayRowVal} numberOfLines={1}>
+                      {formatINR(intradayGuide.prevClose)}
+                    </Text>
+                  </View>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      Low
+                    </Text>
+                    <Text style={styles.intradayRowVal} numberOfLines={1}>
+                      {formatINR(intradayGuide.dayLow)}
+                    </Text>
+                  </View>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      52 Week Low
+                    </Text>
+                    <Text style={styles.intradayRowVal} numberOfLines={1}>
+                      {intradayGuide.week52Low ? formatINR(intradayGuide.week52Low) : '--'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </LinearGradient>
+
+            {/* Pro Intraday Levels Card */}
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.intradayTitleGroup}>
+                  <Text style={styles.cardTitle}>Intraday</Text>
+                  {intradayGuide.verdict === 'BUY' || intradayGuide.verdict === 'SELL' ? (
+                    <Ionicons
+                      name={intradayGuide.verdict === 'BUY' ? 'caret-up' : 'caret-down'}
+                      size={16}
+                      color={intradayGuide.verdict === 'BUY' ? '#10B981' : '#F43F5E'}
+                    />
+                  ) : (
+                    <Text style={styles.intradayWaitTag}>WAIT</Text>
+                  )}
+                </View>
+                <View style={styles.intradayHeaderActions}>
+                  <TouchableOpacity
+                    style={[styles.intradayHeaderBtn, styles.intradayPillBuy]}
+                    activeOpacity={0.82}
+                    onPress={() =>
+                      drawer?.openTradeOrder?.({
+                        symbol: analysis.symbol,
+                        stockName: analysis.name,
+                        exchange: analysis.exchange,
+                        action: 'Buy',
+                        marketPrice: analysis.cmp,
+                      })
+                    }
+                  >
+                    <Text style={[styles.intradayHeaderBtnText, { color: '#34D399' }]}>
+                      BUY
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.intradayHeaderBtn, styles.intradayPillSell]}
+                    activeOpacity={0.82}
+                    onPress={() =>
+                      drawer?.openTradeOrder?.({
+                        symbol: analysis.symbol,
+                        stockName: analysis.name,
+                        exchange: analysis.exchange,
+                        action: 'Sell',
+                        marketPrice: analysis.cmp,
+                      })
+                    }
+                  >
+                    <Text style={[styles.intradayHeaderBtnText, { color: '#FB7185' }]}>
+                      SELL
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Divider border between Intraday header and levels grid */}
+              <View style={[styles.intradaySectionDivider, { marginTop: 0 }]} />
+
+              {/* Parallel Expected Levels & Target / Stop Loss */}
+              <View style={styles.intradayOhlcGrid}>
+                <View style={styles.intradayOhlcCol}>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      Expected High
+                    </Text>
+                    <Text style={[styles.intradayRowVal, { color: '#34D399' }]} numberOfLines={1}>
+                      {formatINR(intradayGuide.expectedUpLevel)}
+                    </Text>
+                  </View>
+                  {intradayGuide.verdict !== 'AVOID' ? (
+                    <View style={styles.intradayParallelRow}>
+                      <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                        Target
+                      </Text>
+                      <Text style={[styles.intradayRowVal, { color: '#34D399' }]} numberOfLines={1}>
+                        {formatINR(intradayGuide.targetPrice)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View style={styles.intradayOhlcCol}>
+                  <View style={styles.intradayParallelRow}>
+                    <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                      Expected Low
+                    </Text>
+                    <Text style={[styles.intradayRowVal, { color: '#FB7185' }]} numberOfLines={1}>
+                      {formatINR(intradayGuide.expectedDownLevel)}
+                    </Text>
+                  </View>
+                  {intradayGuide.verdict !== 'AVOID' ? (
+                    <View style={styles.intradayParallelRow}>
+                      <Text style={styles.intradayRowLabel} numberOfLines={1}>
+                        Stop Loss
+                      </Text>
+                      <Text style={[styles.intradayRowVal, { color: '#F87171' }]} numberOfLines={1}>
+                        {formatINR(intradayGuide.stopLoss)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+              {intradayGuide.verdict === 'AVOID' ? (
+                <Text style={styles.intradaySidewaysText}>
+                  Sideways range — clear breakout ka wait karein
+                </Text>
+              ) : null}
+            </View>
+          </>
+        )}
+
+        {/* Daily Researched Intraday Picks Dropdown */}
+        <View style={styles.intradayDropdownBox}>
+          <TouchableOpacity
+            style={styles.intradayDropdownTrigger}
+            onPress={() => setIntradayDropdownOpen((prev) => !prev)}
+            activeOpacity={0.82}
+          >
+            <View style={styles.intradayDropdownLeft}>
+              <Ionicons name="flash" size={15} color="#34D399" />
+              <Text style={styles.intradayDropdownTitle}>Daily Intraday Picks</Text>
+              <View style={styles.intradayCountBadge}>
+                <Text style={styles.intradayCountText}>{intradayPicks.length}</Text>
+              </View>
+            </View>
+            <Ionicons
+              name={intradayDropdownOpen ? 'chevron-up' : 'chevron-down'}
+              size={17}
+              color="#94A3B8"
+            />
+          </TouchableOpacity>
+
+          {intradayDropdownOpen ? (
+            <View style={styles.intradayDropdownList}>
+              {intradayPicks.length > 0 ? (
+                <View style={styles.intradayFilterRow}>
+                  {[
+                    { id: 'ALL', label: `All (${intradayPicks.length})` },
+                    {
+                      id: 'UNDER500',
+                      label: `Under ₹500 (${intradayPicks.filter((p) => p.under500 || p.cmp <= 500).length})`,
+                    },
+                  ].map((f) => {
+                    const active = intradayPickFilter === f.id;
+                    return (
+                      <TouchableOpacity
+                        key={f.id}
+                        style={[
+                          styles.intradayFilterPill,
+                          active && styles.intradayFilterPillActive,
+                        ]}
+                        onPress={() => setIntradayPickFilter(f.id)}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.intradayFilterText,
+                            active && styles.intradayFilterTextActive,
+                          ]}
+                        >
+                          {f.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              {(() => {
+                const visiblePicks =
+                  intradayPickFilter === 'UNDER500'
+                    ? intradayPicks.filter((p) => p.under500 || p.cmp <= 500)
+                    : intradayPicks;
+
+                if (loadingOverview && intradayPicks.length === 0) {
+                  return (
+                    <View style={styles.intradayDropdownEmpty}>
+                      <ActivityIndicator size="small" color="#34D399" />
+                      <Text style={styles.intradayEmptyText}>
+                        Scanning live stocks for intraday setups...
+                      </Text>
+                    </View>
+                  );
+                }
+
+                if (visiblePicks.length === 0) {
+                  return (
+                    <View style={styles.intradayDropdownEmpty}>
+                      <Text style={styles.intradayEmptyText}>
+                        {intradayPickFilter === 'UNDER500'
+                          ? 'Abhi ₹500 ke andar koi clear BUY/SELL setup nahi hai.'
+                          : 'Abhi koi clear BUY/SELL intraday setup nahi hai.'}
+                      </Text>
+                    </View>
+                  );
+                }
+
+                return visiblePicks.map((pick, idx) => {
+                  const isBuy = pick.verdict === 'BUY';
+                  const isSelected = pick.symbol === selectedSymbol;
+                  return (
+                    <TouchableOpacity
+                      key={pick.symbol}
+                      style={[
+                        styles.intradayPickRow,
+                        isSelected && styles.intradayPickRowActive,
+                        idx === visiblePicks.length - 1 && styles.intradayPickRowLast,
+                      ]}
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        if (pick.symbol !== selectedSymbol) {
+                          setLoadingAnalysis(true);
+                          setSelectedSymbol(pick.symbol);
+                        }
+                        setIntradayDropdownOpen(false);
+                      }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <View style={styles.intradayTitleGroup}>
+                          <Text style={styles.intradayPickSym}>{pick.symbol}</Text>
+                          <Ionicons
+                            name={isBuy ? 'caret-up' : 'caret-down'}
+                            size={14}
+                            color={isBuy ? '#10B981' : '#F43F5E'}
+                          />
+                        </View>
+                        <Text style={styles.intradayPickName} numberOfLines={1}>
+                          {pick.name}
+                        </Text>
+                      </View>
+
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={styles.intradayPickPrice}>{formatINR(pick.cmp)}</Text>
+                        <Text
+                          style={[
+                            styles.intradayPickMeta,
+                            { color: isBuy ? '#34D399' : '#FB7185' },
+                          ]}
+                        >
+                          T: ₹{pick.targetPrice} · SL: ₹{pick.stopLoss}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                });
+              })()}
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  };
+
   return (
     <View style={styles.container}>
       <ScreenHeader
@@ -1643,6 +2053,7 @@ export default function StockMarketScreen({ onBack }) {
         {activeTab === 'overview' && renderOverviewTab()}
         {activeTab === 'search' && renderSearchTab()}
         {activeTab === 'analysis' && renderAnalysisTab()}
+        {activeTab === 'intraday' && renderIntradayTab()}
         {activeTab === 'scanner' && renderScannerTab()}
         {activeTab === 'risk' && renderRiskTab()}
       </ScrollView>
@@ -1695,14 +2106,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     gap: 6,
-  },
-  marketOpenPill: {
-    backgroundColor: 'rgba(16, 185, 129, 0.14)',
-    borderColor: 'rgba(16, 185, 129, 0.45)',
-  },
-  marketClosedPill: {
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-    borderColor: 'rgba(245, 158, 11, 0.35)',
   },
   statusDot: {
     width: 7,
@@ -2159,6 +2562,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  priceHeroLeft: {
+    flex: 1,
+    minWidth: 0,
+  },
   cmpBig: {
     fontSize: 24,
     fontWeight: '900',
@@ -2170,6 +2577,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   signalBadgeBig: {
+    flexShrink: 0,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 12,
@@ -2537,5 +2945,197 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(148, 163, 184, 0.16)',
+  },
+  intradayTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  intradayWaitTag: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FBBF24',
+  },
+  intradaySidewaysText: {
+    marginTop: 6,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#FBBF24',
+  },
+  intradayHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  intradayHeaderBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  intradayPillBuy: {
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    borderColor: '#10B981',
+  },
+  intradayPillSell: {
+    backgroundColor: 'rgba(244, 63, 94, 0.16)',
+    borderColor: '#F43F5E',
+  },
+  intradayHeaderBtnText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  intradayDropdownBox: {
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    overflow: 'hidden',
+  },
+  intradayDropdownTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  intradayDropdownLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  intradayDropdownTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#F8FAFC',
+  },
+  intradayCountBadge: {
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.35)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  intradayCountText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#34D399',
+  },
+  intradayDropdownList: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.cardBorder,
+  },
+  intradayFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(148, 163, 184, 0.14)',
+  },
+  intradayFilterPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  intradayFilterPillActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+    borderColor: '#34D399',
+  },
+  intradayFilterText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  intradayFilterTextActive: {
+    color: '#34D399',
+    fontWeight: '800',
+  },
+  intradayDropdownEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 12,
+  },
+  intradayEmptyText: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    fontWeight: '600',
+  },
+  intradayPickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(148, 163, 184, 0.14)',
+  },
+  intradayPickRowActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.08)',
+  },
+  intradayPickRowLast: {
+    borderBottomWidth: 0,
+  },
+  intradayPickSym: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  intradayPickName: {
+    fontSize: 10.5,
+    color: '#94A3B8',
+    marginTop: 1,
+  },
+  intradayPickPrice: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#F8FAFC',
+  },
+  intradayPickMeta: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  intradaySectionDivider: {
+    height: 1,
+    backgroundColor: 'rgba(148, 163, 184, 0.22)',
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  intradayOhlcGrid: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 14,
+  },
+  intradayOhlcCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  intradayParallelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    paddingVertical: 5,
+  },
+  intradayRowLabel: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#94A3B8',
+    flexShrink: 1,
+  },
+  intradayRowVal: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#F8FAFC',
+    flexShrink: 0,
   },
 });

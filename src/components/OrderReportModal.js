@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +14,8 @@ import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import { useAuth } from '../context/AuthContext';
 import DrawerSlideModal from './DrawerSlideModal';
+import PlaceOrderButton from './PlaceOrderButton';
+import TradingBottomNav from './TradingBottomNav';
 import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
 import {
   calcOrderLiveMetrics,
@@ -68,7 +69,15 @@ function isOrderSuccessful(ord) {
   return false;
 }
 
-export default function OrderReportModal({ visible, onClose }) {
+export default function OrderReportModal({
+  visible,
+  onClose,
+  onSelectTab,
+  onDetailsBackRef,
+  disableBackHandler = false,
+  layerIndex = 0,
+  activationKey = 0,
+}) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
 
@@ -77,6 +86,23 @@ export default function OrderReportModal({ visible, onClose }) {
   const [syncing, setSyncing] = useState(false);
 
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
+
+  const closeDetailsToReport = useCallback(() => {
+    setSelectedOrderId(null);
+  }, []);
+
+  if (!visible && selectedOrderId !== null) {
+    setSelectedOrderId(null);
+  }
+
+  useEffect(() => {
+    if (!onDetailsBackRef) return undefined;
+    onDetailsBackRef.current =
+      visible && selectedOrder ? closeDetailsToReport : null;
+    return () => {
+      onDetailsBackRef.current = null;
+    };
+  }, [onDetailsBackRef, visible, selectedOrder, closeDetailsToReport]);
 
   const refreshLivePrices = useCallback(
     async (baseList = null) => {
@@ -126,7 +152,7 @@ export default function OrderReportModal({ visible, onClose }) {
     };
   }, [visible, userScope, refreshLivePrices]);
 
-  // Fresh live CMP fetch whenever an Order Details popup opens
+  // Fresh live CMP fetch whenever an Order Details view opens
   useEffect(() => {
     if (!visible || !selectedOrderId) return undefined;
     let alive = true;
@@ -151,7 +177,6 @@ export default function OrderReportModal({ visible, onClose }) {
     return () => {
       alive = false;
     };
-    // Only re-trigger when user opens a different orderId
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, selectedOrderId, userScope]);
 
@@ -165,291 +190,333 @@ export default function OrderReportModal({ visible, onClose }) {
   );
 
   return (
-    <DrawerSlideModal visible={visible} onClose={onClose}>
-      <View style={[styles.root, { paddingTop: insets.top }]}>
-        {/* Header */}
-        <LinearGradient
-          colors={['#0B1220', '#0B1F1A', '#05261B']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0.9 }}
-          style={styles.header}
-        >
-          <TouchableOpacity
-            onPress={onClose}
-            style={styles.headerBtn}
-            hitSlop={HIT_SLOP}
-            activeOpacity={0.75}
+    <>
+      <DrawerSlideModal
+        visible={visible}
+        onClose={onClose}
+        disableBackHandler={disableBackHandler || !!selectedOrder}
+        layerIndex={layerIndex}
+        activationKey={activationKey}
+      >
+        <View style={[styles.root, { paddingTop: insets.top }]}>
+          {/* Header */}
+          <LinearGradient
+            colors={['#0B1220', '#0B1F1A', '#05261B']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0.9 }}
+            style={styles.header}
           >
-            <Ionicons name="arrow-back" size={20} color="#34D399" />
-          </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.headerBtn}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="arrow-back" size={20} color="#34D399" />
+            </TouchableOpacity>
 
-          <View style={{ flex: 1 }}>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              Order Report
-            </Text>
-            <Text style={styles.headerSub} numberOfLines={1}>
-              Tap any order for full details
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            onPress={handleManualRefresh}
-            style={styles.headerBtn}
-            hitSlop={HIT_SLOP}
-            activeOpacity={0.75}
-            disabled={syncing}
-          >
-            {syncing ? (
-              <ActivityIndicator size="small" color="#34D399" />
-            ) : (
-              <Ionicons name="refresh" size={18} color="#34D399" />
-            )}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={onClose}
-            style={styles.headerBtn}
-            hitSlop={HIT_SLOP}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="close" size={20} color="#94A3B8" />
-          </TouchableOpacity>
-        </LinearGradient>
-
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom + 24, 36) },
-          ]}
-          showsVerticalScrollIndicator={false}
-        >
-          {orders.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <MaterialCommunityIcons
-                name="clipboard-text-outline"
-                size={38}
-                color="#64748B"
-              />
-              <Text style={styles.emptyTitle}>No Orders Found</Text>
-              <Text style={styles.emptySub}>
-                Hamburger menu → Trade Order me jaakar Buy ya Sell order place karein. Har order yahan alag box me show hoga.
+            <View style={{ flex: 1 }}>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                Order Report
+              </Text>
+              <Text style={styles.headerSub} numberOfLines={1}>
+                Tap any order for full details
               </Text>
             </View>
-          ) : (
-            orders.map((ord) => {
-              const success = isOrderSuccessful(ord);
-              const actionLabel = ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy');
-              const isSell = actionLabel === 'Sell';
-              const ordQty = ord.quantity ?? ord.qty ?? 0;
-              const exeQty = success ? ordQty : 0;
-              const { liveCmp, ordPrice, diff, diffPct, isProfit } = calcOrderLiveMetrics(ord);
-              const exePrice = success
-                ? ord.executionPrice > 0
-                  ? ord.executionPrice
-                  : liveCmp
-                : 0;
 
-              const diffPrefix = diff >= 0 ? '+' : '';
-              const pctPrefix = diffPct >= 0 ? '+' : '';
+            <TouchableOpacity
+              onPress={handleManualRefresh}
+              style={styles.headerBtn}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.75}
+              disabled={syncing}
+            >
+              {syncing ? (
+                <ActivityIndicator size="small" color="#34D399" />
+              ) : (
+                <Ionicons name="refresh" size={18} color="#34D399" />
+              )}
+            </TouchableOpacity>
 
-              return (
-                <TouchableOpacity
-                  key={ord.id}
-                  style={styles.orderBox}
-                  onPress={() => setSelectedOrderId(ord.id)}
-                  activeOpacity={0.82}
-                >
-                  {/* Top Section: Left (Stock Name + NSE/BSE) | Right (Buy/Sell + Live Price & P/L%) */}
-                  <View style={styles.topSection}>
-                    <View style={styles.topLeft}>
-                      <Text style={styles.stockTitle} numberOfLines={1}>
-                        {ord.symbol || 'N/A'}
-                      </Text>
-                      <Text style={styles.exchangeLabel}>{ord.exchange || 'NSE'}</Text>
-                    </View>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.headerBtn}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="close" size={20} color="#94A3B8" />
+            </TouchableOpacity>
+          </LinearGradient>
 
-                    <View style={styles.topRight}>
-                      <Text
-                        style={[
-                          styles.actionLabel,
-                          { color: isSell ? '#EF4444' : '#10B981' },
-                        ]}
-                      >
-                        {actionLabel}
-                      </Text>
-                      <View style={styles.priceDeltaRow}>
-                        <Text style={styles.liveCmpText}>
-                          {formatPricePlain(liveCmp)}
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: onSelectTab ? 20 : Math.max(insets.bottom + 24, 36) },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            {orders.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <MaterialCommunityIcons
+                  name="clipboard-text-outline"
+                  size={38}
+                  color="#64748B"
+                />
+                <Text style={styles.emptyTitle}>No Orders Found</Text>
+                <Text style={styles.emptySub}>
+                  Hamburger menu → Trade Order me jaakar Buy ya Sell order place karein. Har order yahan alag box me show hoga.
+                </Text>
+              </View>
+            ) : (
+              orders.map((ord) => {
+                const success = isOrderSuccessful(ord);
+                const actionLabel = ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy');
+                const isSell = actionLabel === 'Sell';
+                const ordQty = ord.quantity ?? ord.qty ?? 0;
+                const exeQty = success ? ordQty : 0;
+                const { liveCmp, ordPrice, diff, diffPct, isProfit } = calcOrderLiveMetrics(ord);
+                const exePrice = success
+                  ? ord.executionPrice > 0
+                    ? ord.executionPrice
+                    : liveCmp
+                  : 0;
+
+                const diffPrefix = diff >= 0 ? '+' : '';
+                const pctPrefix = diffPct >= 0 ? '+' : '';
+
+                return (
+                  <TouchableOpacity
+                    key={ord.id}
+                    style={styles.orderBox}
+                    onPress={() => setSelectedOrderId(ord.id)}
+                    activeOpacity={0.82}
+                  >
+                    {/* Top Section: Left (Stock Name + NSE/BSE) | Right (Buy/Sell + Live Price & P/L%) */}
+                    <View style={styles.topSection}>
+                      <View style={styles.topLeft}>
+                        <Text style={styles.stockTitle} numberOfLines={1}>
+                          {ord.symbol || 'N/A'}
                         </Text>
+                        <Text style={styles.exchangeLabel}>{ord.exchange || 'NSE'}</Text>
+                      </View>
+
+                      <View style={styles.topRight}>
                         <Text
                           style={[
-                            styles.deltaText,
-                            { color: isProfit ? '#10B981' : '#EF4444' },
+                            styles.actionLabel,
+                            { color: isSell ? '#EF4444' : '#10B981' },
                           ]}
                         >
-                          {' '}
-                          {diffPrefix}
-                          {diff.toFixed(2)} ({pctPrefix}
-                          {diffPct.toFixed(2)}%)
+                          {actionLabel}
+                        </Text>
+                        <View style={styles.priceDeltaRow}>
+                          <Text style={styles.liveCmpText}>
+                            {formatPricePlain(liveCmp)}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.deltaText,
+                              { color: isProfit ? '#10B981' : '#EF4444' },
+                            ]}
+                          >
+                            {' '}
+                            {diffPrefix}
+                            {diff.toFixed(2)} ({pctPrefix}
+                            {diffPct.toFixed(2)}%)
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Divider */}
+                    <View style={styles.divider} />
+
+                    {/* Bottom Section: Status | Exe Qty / Ord Qty | Exe Price / Ord Price */}
+                    <View style={styles.bottomRows}>
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>Status</Text>
+                        <Text
+                          style={[
+                            styles.metricStatusVal,
+                            success ? styles.statusSuccessText : styles.statusPendingText,
+                          ]}
+                        >
+                          {success ? 'Successful' : 'Pending'}
+                        </Text>
+                      </View>
+
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>Exe Qty / Ord Qty</Text>
+                        <Text style={styles.metricVal}>
+                          {exeQty} / {ordQty}
+                        </Text>
+                      </View>
+
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>Exe Price (₹) / Ord Price (₹)</Text>
+                        <Text style={styles.metricVal}>
+                          {formatPricePlain(exePrice)} / {formatPricePlain(ordPrice)}
                         </Text>
                       </View>
                     </View>
-                  </View>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </ScrollView>
 
-                  {/* Divider */}
-                  <View style={styles.divider} />
+          {onSelectTab ? (
+            <TradingBottomNav activeTab="report" onSelectTab={onSelectTab} />
+          ) : null}
+        </View>
+      </DrawerSlideModal>
 
-                  {/* Bottom Section: Status | Exe Qty / Ord Qty | Exe Price / Ord Price */}
-                  <View style={styles.bottomRows}>
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Status</Text>
-                      <Text
-                        style={[
-                          styles.metricStatusVal,
-                          success ? styles.statusSuccessText : styles.statusPendingText,
-                        ]}
-                      >
-                        {success ? 'Successful' : 'Pending'}
-                      </Text>
-                    </View>
+      {/* Full-Screen Order Details Page (Back returns cleanly to Order Report!) */}
+      <DrawerSlideModal
+        visible={visible && !!selectedOrder}
+        onClose={closeDetailsToReport}
+        disableBackHandler={disableBackHandler}
+        layerIndex={Math.max(layerIndex, 1) + 1}
+      >
+        <View style={[styles.root, { paddingTop: insets.top }]}>
+          <LinearGradient
+            colors={['#0B1220', '#0B1F1A', '#05261B']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0.9 }}
+            style={styles.header}
+          >
+            <TouchableOpacity
+              onPress={closeDetailsToReport}
+              style={styles.headerBtn}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="arrow-back" size={20} color="#34D399" />
+            </TouchableOpacity>
 
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Exe Qty / Ord Qty</Text>
-                      <Text style={styles.metricVal}>
-                        {exeQty} / {ordQty}
-                      </Text>
-                    </View>
-
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Exe Price (₹) / Ord Price (₹)</Text>
-                      <Text style={styles.metricVal}>
-                        {formatPricePlain(exePrice)} / {formatPricePlain(ordPrice)}
-                      </Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })
-          )}
-        </ScrollView>
-
-        {/* Order Details Modal — Live Price without "● LIVE", Separate Date & Time rows */}
-        <Modal
-          visible={!!selectedOrder}
-          animationType="fade"
-          transparent
-          onRequestClose={() => setSelectedOrderId(null)}
-        >
-          <View style={styles.detailOverlay}>
-            <View style={styles.detailCard}>
-              <View style={styles.detailHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.detailTitle}>Order Details</Text>
-                  <Text style={styles.detailSub}>
-                    {selectedOrder?.symbol || 'N/A'} ({selectedOrder?.exchange || 'NSE'})
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => setSelectedOrderId(null)}
-                  style={styles.headerBtn}
-                  hitSlop={HIT_SLOP}
-                >
-                  <Ionicons name="close" size={19} color="#CBD5E1" />
-                </TouchableOpacity>
-              </View>
-
-              {selectedOrder && (
-                <View style={styles.detailBody}>
-                  {[
-                    {
-                      label: 'Status',
-                      value: isOrderSuccessful(selectedOrder) ? 'Successful' : 'Pending',
-                      color: isOrderSuccessful(selectedOrder) ? '#10B981' : '#FBBF24',
-                    },
-                    { label: 'Exchange', value: selectedOrder.exchange || 'NSE' },
-                    {
-                      label: 'Stock',
-                      value: `${selectedOrder.symbol || 'N/A'} — ${selectedOrder.stockName || '--'}`,
-                    },
-                    {
-                      label: 'Action',
-                      value:
-                        selectedOrder.action ||
-                        (selectedOrder.side === 'SELL' ? 'Sell' : 'Buy'),
-                      color:
-                        (selectedOrder.action || selectedOrder.side) === 'Sell' ||
-                        selectedOrder.side === 'SELL'
-                          ? '#F87171'
-                          : '#34D399',
-                    },
-                    {
-                      label: 'Quantity',
-                      value: String(selectedOrder.quantity ?? selectedOrder.qty ?? 0),
-                    },
-                    {
-                      label: 'Price (Market Price)',
-                      value: formatINR(
-                        selectedOrder.marketPrice ??
-                          selectedOrder.placedPrice ??
-                          selectedOrder.entryPrice ??
-                          0
-                      ),
-                    },
-                    {
-                      label: 'Trigger Price',
-                      value:
-                        (selectedOrder.triggerPrice ?? 0) > 0
-                          ? formatINR(selectedOrder.triggerPrice)
-                          : 'Not Set (Market)',
-                    },
-                    {
-                      label: 'Date',
-                      value: formatDateOnly(selectedOrder.createdAt || selectedOrder.openedAt),
-                    },
-                    {
-                      label: 'Time',
-                      value: formatTimeOnly(selectedOrder.createdAt || selectedOrder.openedAt),
-                    },
-                  ].map((row) => (
-                    <View key={row.label} style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>{row.label}</Text>
-                      <Text
-                        style={[
-                          styles.detailValue,
-                          row.color ? { color: row.color } : null,
-                        ]}
-                        numberOfLines={2}
-                      >
-                        {row.value}
-                      </Text>
-                    </View>
-                  ))}
-
-                  <View style={styles.detailActions}>
-                    <TouchableOpacity
-                      style={styles.detailDeleteBtn}
-                      onPress={() => handleDeleteOrder(selectedOrder.id)}
-                      activeOpacity={0.82}
-                    >
-                      <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
-                      <Text style={styles.detailDeleteText}>Delete Order</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.detailDoneBtn}
-                      onPress={() => setSelectedOrderId(null)}
-                      activeOpacity={0.82}
-                    >
-                      <Text style={styles.detailDoneText}>Close</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              )}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                Order Details
+              </Text>
+              <Text style={styles.headerSub} numberOfLines={1}>
+                {selectedOrder?.symbol || 'N/A'} · {selectedOrder?.exchange || 'NSE'}
+              </Text>
             </View>
-          </View>
-        </Modal>
-      </View>
-    </DrawerSlideModal>
+
+            <TouchableOpacity
+              onPress={closeDetailsToReport}
+              style={styles.headerBtn}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="close" size={20} color="#94A3B8" />
+            </TouchableOpacity>
+          </LinearGradient>
+
+          <ScrollView
+            style={styles.detailScroll}
+            contentContainerStyle={styles.detailScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {selectedOrder && (
+              <View style={styles.detailFullBody}>
+                {[
+                  {
+                    label: 'Status',
+                    value: isOrderSuccessful(selectedOrder) ? 'Successful' : 'Pending',
+                    color: isOrderSuccessful(selectedOrder) ? '#10B981' : '#FBBF24',
+                  },
+                  { label: 'Exchange', value: selectedOrder.exchange || 'NSE' },
+                  {
+                    label: 'Stock',
+                    value: `${selectedOrder.symbol || 'N/A'} — ${selectedOrder.stockName || '--'}`,
+                  },
+                  {
+                    label: 'Action',
+                    value:
+                      selectedOrder.action ||
+                      (selectedOrder.side === 'SELL' ? 'Sell' : 'Buy'),
+                    color:
+                      (selectedOrder.action || selectedOrder.side) === 'Sell' ||
+                      selectedOrder.side === 'SELL'
+                        ? '#FB7185'
+                        : '#34D399',
+                  },
+                  {
+                    label: 'Quantity',
+                    value: String(selectedOrder.quantity ?? selectedOrder.qty ?? 0),
+                  },
+                  {
+                    label: 'Price (Market Price)',
+                    value: formatINR(
+                      selectedOrder.marketPrice ??
+                        selectedOrder.placedPrice ??
+                        selectedOrder.entryPrice ??
+                        0
+                    ),
+                  },
+                  {
+                    label: 'Trigger Price',
+                    value: formatINR(
+                      (selectedOrder.triggerPrice ?? 0) > 0
+                        ? selectedOrder.triggerPrice
+                        : (selectedOrder.executionPrice ?? 0) > 0
+                        ? selectedOrder.executionPrice
+                        : (selectedOrder.ordPrice ?? 0) > 0
+                        ? selectedOrder.ordPrice
+                        : selectedOrder.placedPrice ?? 0
+                    ),
+                  },
+                  {
+                    label: 'Date',
+                    value: formatDateOnly(selectedOrder.createdAt || selectedOrder.openedAt),
+                  },
+                  {
+                    label: 'Time',
+                    value: formatTimeOnly(selectedOrder.createdAt || selectedOrder.openedAt),
+                  },
+                ].map((row) => (
+                  <View key={row.label} style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>{row.label}</Text>
+                    <Text
+                      style={[
+                        styles.detailValue,
+                        row.color ? { color: row.color } : null,
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {row.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </ScrollView>
+
+          {/* Sticky Bottom Action Bar: DELETE ORDER + CLOSE (styled like PLACE ORDER) */}
+          {selectedOrder && (
+            <View style={[styles.detailActionBar, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
+              <TouchableOpacity
+                style={styles.detailDeleteBtn}
+                onPress={() => handleDeleteOrder(selectedOrder.id)}
+                activeOpacity={0.82}
+              >
+                <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
+                <Text style={styles.detailDeleteText}>DELETE</Text>
+              </TouchableOpacity>
+
+              <PlaceOrderButton
+                side="Buy"
+                onPress={closeDetailsToReport}
+                label="CLOSE"
+                style={{ flex: 1 }}
+              />
+            </View>
+          )}
+        </View>
+      </DrawerSlideModal>
+    </>
   );
 }
 
@@ -592,95 +659,66 @@ const styles = StyleSheet.create({
   statusPendingText: {
     color: '#FBBF24',
   },
-  detailOverlay: {
+  detailScroll: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.78)',
-    justifyContent: 'center',
-    paddingHorizontal: 18,
-  },
-  detailCard: {
     backgroundColor: Colors.bgSecondary,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(52, 211, 153, 0.35)',
   },
-  detailHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.cardBorder,
+  detailScrollContent: {
+    flexGrow: 1,
   },
-  detailTitle: {
-    fontSize: 16.5,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  detailSub: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#34D399',
-    marginTop: 1,
-  },
-  detailBody: {
-    gap: 10,
+  detailFullBody: {
+    flex: 1,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 24,
+    backgroundColor: Colors.bgSecondary,
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 12,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(148, 163, 184, 0.14)',
   },
   detailLabel: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     color: '#94A3B8',
   },
   detailValue: {
-    fontSize: 12.5,
+    fontSize: 13.5,
     fontWeight: '800',
     color: '#F8FAFC',
     textAlign: 'right',
     flexShrink: 1,
   },
-  detailActions: {
+  detailActionBar: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    backgroundColor: Colors.bgDark,
+    borderTopWidth: 1,
     borderTopColor: Colors.cardBorder,
   },
   detailDeleteBtn: {
     flex: 1,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: 12,
     backgroundColor: 'rgba(239, 68, 68, 0.14)',
     borderWidth: 1,
     borderColor: 'rgba(239, 68, 68, 0.35)',
   },
   detailDeleteText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#FCA5A5',
-  },
-  detailDoneBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#34D399',
-  },
-  detailDoneText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '900',
-    color: '#030712',
+    color: '#FCA5A5',
+    letterSpacing: 0.8,
   },
 });

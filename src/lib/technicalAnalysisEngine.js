@@ -894,6 +894,256 @@ export function analyzeStockTechnicals(quoteData, riskConfig = DEFAULT_RISK_CONF
 }
 
 /**
+ * Simple Intraday (9:15 AM - 3:30 PM) Decision & Range Helper.
+ * Turns live price, today's Open/High/Low, and ATR into plain-language
+ * Buy / Sell / Avoid guidance + expected upside/downside & P/L for user's qty.
+ */
+export function analyzeIntradayGuide(analysis, quoteData = null, qty = 10) {
+  if (!analysis || analysis.insufficientData || !(analysis.cmp > 0)) {
+    return null;
+  }
+
+  const cmp = analysis.cmp;
+  const prevClose = analysis.previousClose > 0 ? analysis.previousClose : cmp;
+  const dayHigh = Math.max(analysis.dayHigh || cmp, cmp);
+  const dayLow = Math.min(analysis.dayLow || cmp, cmp);
+  const bars = quoteData?.bars || [];
+  const lastBar = bars.length > 0 ? bars[bars.length - 1] : null;
+  const dayOpen =
+    quoteData?.open > 0
+      ? quoteData.open
+      : lastBar?.open > 0
+      ? lastBar.open
+      : prevClose;
+
+  const completedBars = bars.length > 5 ? bars.slice(0, -1) : bars;
+  const completedAtrArr =
+    completedBars.length >= 2 ? calcATRArray(completedBars, 14) : [];
+  const completedAtr =
+    completedAtrArr[completedAtrArr.length - 1] ??
+    (analysis.indicators?.atr > 0 ? analysis.indicators.atr : prevClose * 0.015);
+  const recent5 = completedBars.slice(-5);
+  const avgRange5 =
+    recent5.length > 0
+      ? recent5.reduce((sum, b) => sum + Math.max(0, (b.high || 0) - (b.low || 0)), 0) /
+        recent5.length
+      : completedAtr;
+  const typicalDayRange = roundPrice(
+    Math.max(prevClose * 0.008, completedAtr * 0.55 + avgRange5 * 0.45)
+  );
+
+  // Anchor Expected High & Expected Low to 9:15 Open + Prev. Close + Yesterday's Completed Pivot S1/R1
+  // so they stay 100% locked from market open instead of shifting when live CMP moves.
+  const sessionAnchor = dayOpen > 0 ? dayOpen * 0.7 + prevClose * 0.3 : prevClose;
+  const halfDayRange = Math.max(sessionAnchor * 0.008, typicalDayRange * 0.68);
+  const prevBar = completedBars.length > 0 ? completedBars[completedBars.length - 1] : null;
+  const pHigh = prevBar?.high > 0 ? prevBar.high : sessionAnchor + halfDayRange;
+  const pLow = prevBar?.low > 0 ? prevBar.low : Math.max(0.5, sessionAnchor - halfDayRange);
+  const sessionPivot = (pHigh + pLow + prevClose) / 3;
+  const r1 = 2 * sessionPivot - pLow;
+  const s1 = 2 * sessionPivot - pHigh;
+
+  const fixedHighCand =
+    r1 > sessionAnchor && r1 <= sessionAnchor + typicalDayRange * 1.25
+      ? (sessionAnchor + halfDayRange) * 0.5 + r1 * 0.5
+      : sessionAnchor + halfDayRange;
+  const fixedLowCand =
+    s1 > 0 && s1 < sessionAnchor && s1 >= sessionAnchor - typicalDayRange * 1.25
+      ? (sessionAnchor - halfDayRange) * 0.5 + s1 * 0.5
+      : sessionAnchor - halfDayRange;
+
+  const expectedUpLevel = roundPrice(fixedHighCand);
+  const expectedDownLevel = roundPrice(Math.max(0.5, fixedLowCand));
+  const upMoveRs = roundPrice(Math.max(0, expectedUpLevel - cmp));
+  const upMovePct = roundPrice((upMoveRs / cmp) * 100);
+  const downMoveRs = roundPrice(Math.max(0, cmp - expectedDownLevel));
+  const downMovePct = roundPrice((downMoveRs / cmp) * 100);
+
+  // Simple Intraday Direction Score (-100 to +100)
+  let score = 0;
+  const reasons = [];
+  const changePct = analysis.changePct || 0;
+
+  if (changePct >= 0.3) {
+    score += 20;
+    reasons.push(`Kal ke close (₹${roundPrice(prevClose)}) se +${roundPrice(changePct)}% upar hai`);
+  } else if (changePct <= -0.3) {
+    score -= 20;
+    reasons.push(`Kal ke close (₹${roundPrice(prevClose)}) se ${roundPrice(changePct)}% niche hai`);
+  }
+
+  if (cmp >= dayOpen * 1.0015) {
+    score += 20;
+    reasons.push(`Aaj ke open (₹${roundPrice(dayOpen)}) se upar trade kar raha hai`);
+  } else if (cmp <= dayOpen * 0.9985) {
+    score -= 20;
+    reasons.push(`Aaj ke open (₹${roundPrice(dayOpen)}) se niche pressure mein hai`);
+  }
+
+  if (dayHigh > dayLow) {
+    const rangePos = (cmp - dayLow) / (dayHigh - dayLow);
+    if (rangePos >= 0.62) {
+      score += 20;
+      reasons.push('Buyers active hain (price aaj ke high ke paas hai)');
+    } else if (rangePos <= 0.38) {
+      score -= 20;
+      reasons.push('Sellers active hain (price aaj ke low ke paas hai)');
+    }
+  }
+
+  const ema9 = analysis.indicators?.ema9 || cmp;
+  const ema20 = analysis.indicators?.ema20 || cmp;
+  const rsi = analysis.indicators?.rsi || 50;
+  if (ema9 > ema20 && rsi >= 48 && rsi <= 72) {
+    score += 20;
+  } else if (ema9 < ema20 && rsi <= 52 && rsi >= 28) {
+    score -= 20;
+  }
+
+  const volRatio = analysis.volumeRatio || 1;
+  if (volRatio >= 1.1 && Math.abs(changePct) >= 0.3) {
+    score += changePct > 0 ? 10 : -10;
+  }
+
+  let verdict = 'AVOID';
+  let verdictTitle = 'WAIT';
+  let verdictHeadline = 'Sideways range';
+
+  if (score >= 25 && rsi <= 76) {
+    verdict = 'BUY';
+    verdictTitle = 'BUY';
+    verdictHeadline = 'Bullish intraday bias';
+  } else if (score <= -25 && rsi >= 24) {
+    verdict = 'SELL';
+    verdictTitle = 'SELL';
+    verdictHeadline = 'Bearish intraday bias';
+  }
+
+  if (reasons.length === 0) {
+    reasons.push('Price abhi narrow range mein hai — clear move ke liye breakout ka wait karein');
+  }
+
+  const shares = Math.max(1, Math.floor(Number(qty) || 1));
+  const slDist = Math.max(cmp * 0.004, typicalDayRange * 0.42);
+  const targetBuffer = Math.max(0.5, typicalDayRange * 0.12);
+  let targetPrice = roundPrice(
+    cmp < expectedUpLevel - targetBuffer
+      ? Math.min(expectedUpLevel - targetBuffer, cmp + Math.max(slDist * 1.2, (expectedUpLevel - cmp) * 0.8))
+      : cmp + slDist * 1.25
+  );
+  let stopLoss = roundPrice(Math.max(0.5, cmp - slDist));
+
+  if (verdict === 'SELL') {
+    stopLoss = roundPrice(cmp + slDist);
+    targetPrice = roundPrice(
+      Math.max(
+        0.5,
+        cmp > expectedDownLevel + targetBuffer
+          ? Math.max(
+              expectedDownLevel + targetBuffer,
+              cmp - Math.max(slDist * 1.2, (cmp - expectedDownLevel) * 0.8)
+            )
+          : cmp - slDist * 1.25
+      )
+    );
+  } else if (verdict === 'AVOID') {
+    targetPrice = expectedUpLevel;
+    stopLoss = expectedDownLevel;
+  }
+
+  const profitPerShare =
+    verdict === 'SELL'
+      ? roundPrice(Math.max(0, cmp - targetPrice))
+      : roundPrice(Math.max(0, targetPrice - cmp));
+  const lossPerShare =
+    verdict === 'SELL'
+      ? roundPrice(Math.max(0, stopLoss - cmp))
+      : roundPrice(Math.max(0, cmp - stopLoss));
+
+  return {
+    verdict,
+    verdictTitle,
+    verdictHeadline,
+    reasons: reasons.slice(0, 2),
+    cmp: roundPrice(cmp),
+    dayOpen: roundPrice(dayOpen),
+    prevClose: roundPrice(prevClose),
+    dayHigh: roundPrice(dayHigh),
+    dayLow: roundPrice(dayLow),
+    week52High: quoteData?.week52High > 0 ? roundPrice(quoteData.week52High) : null,
+    week52Low: quoteData?.week52Low > 0 ? roundPrice(quoteData.week52Low) : null,
+    expectedUpLevel,
+    expectedDownLevel,
+    upMoveRs,
+    upMovePct,
+    downMoveRs,
+    downMovePct,
+    targetPrice,
+    stopLoss,
+    shares,
+    estProfit: roundPrice(profitPerShare * shares),
+    estLoss: roundPrice(lossPerShare * shares),
+    typicalDayRange,
+    intradayScore: score,
+    targetMovePct: cmp > 0 ? roundPrice((profitPerShare / cmp) * 100) : 0,
+  };
+}
+
+/**
+ * Daily Intraday Picks Scanner across live NSE/BSE stocks.
+ * Filters actionable BUY / SELL intraday setups (excluding sideways AVOID)
+ * and ranks them by intraday score, volume activity, and expected target move.
+ */
+export function runIntradayPicksScanner(stocksList = [], riskConfig = DEFAULT_RISK_CONFIG) {
+  if (!Array.isArray(stocksList) || stocksList.length === 0) return [];
+
+  const picks = [];
+  for (const q of stocksList) {
+    const analysis = analyzeStockTechnicals(q, riskConfig);
+    if (!analysis || analysis.insufficientData) continue;
+
+    const guide = analyzeIntradayGuide(analysis, q);
+    if (!guide || guide.verdict === 'AVOID') continue;
+
+    const strength =
+      Math.abs(guide.intradayScore || 0) +
+      (guide.targetMovePct || 0) * 10 +
+      ((analysis.volumeRatio || 1) >= 1.1 ? 12 : 0);
+
+    picks.push({
+      symbol: analysis.symbol,
+      name: analysis.name,
+      exchange: analysis.exchange,
+      cmp: analysis.cmp,
+      change: analysis.change,
+      changePct: analysis.changePct,
+      verdict: guide.verdict,
+      targetPrice: guide.targetPrice,
+      stopLoss: guide.stopLoss,
+      targetMovePct: guide.targetMovePct,
+      expectedUpLevel: guide.expectedUpLevel,
+      expectedDownLevel: guide.expectedDownLevel,
+      intradayScore: guide.intradayScore,
+      under500: analysis.cmp <= 500,
+      strength,
+    });
+  }
+
+  const ranked = picks.sort((a, b) => b.strength - a.strength);
+  const topOverall = ranked.slice(0, 10);
+  const topUnder500 = ranked.filter((p) => p.under500).slice(0, 8);
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...topOverall, ...topUnder500]) {
+    if (!seen.has(item.symbol)) {
+      seen.add(item.symbol);
+      merged.push(item);
+    }
+  }
+  return merged.sort((a, b) => b.strength - a.strength).slice(0, 16);
+}
+
+/**
  * Automated Stock Scanner across NSE/BSE universe.
  * Evaluates every fetched stock with real historical OHLCV and ranks best setups.
  */

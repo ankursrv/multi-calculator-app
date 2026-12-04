@@ -1,4 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import {
   Animated,
   Easing,
@@ -19,13 +26,14 @@ import { useLanguage } from '../context/LanguageContext';
 import StockMarketGuideModal from './StockMarketGuideModal';
 import PaperTradingModal from './PaperTradingModal';
 import OrderReportModal from './OrderReportModal';
+import HoldingsModal from './HoldingsModal';
 
 const LANGUAGE_OPTIONS = [
   { code: 'en', label: 'English', labelHi: 'English' },
   { code: 'hi', label: 'Hindi', labelHi: 'हिंदी' },
 ];
 
-export default function SideDrawer({ visible, onClose }) {
+const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { language, setLanguage } = useLanguage();
@@ -35,9 +43,96 @@ export default function SideDrawer({ visible, onClose }) {
   const [progress] = useState(() => new Animated.Value(visible ? 1 : 0));
   const [expandAnim] = useState(() => new Animated.Value(0));
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [guideOpen, setGuideOpen] = useState(false);
-  const [paperTradingOpen, setPaperTradingOpen] = useState(false);
-  const [orderReportOpen, setOrderReportOpen] = useState(false);
+  const [modalStack, setModalStack] = useState([]); // chronological history of 'trade' | 'holdings' | 'report' | 'guide'
+  const [tabTicks, setTabTicks] = useState({ trade: 0, holdings: 0, report: 0, guide: 0 });
+  const [tradeDraft, setTradeDraft] = useState(null);
+  const [externalOnly, setExternalOnly] = useState(false);
+  const orderDetailsBackRef = useRef(null);
+
+  const activeModal = modalStack.length > 0 ? modalStack[modalStack.length - 1] : null;
+  const stackLayerOf = (id) => {
+    const idx = modalStack.lastIndexOf(id);
+    return idx >= 0 ? idx + 1 : 0;
+  };
+
+  if (!visible && (modalStack.length > 0 || externalOnly)) {
+    setModalStack([]);
+    setExternalOnly(false);
+  }
+
+  const openRootModal = useCallback((id) => {
+    setDropdownOpen(false);
+    setExternalOnly(false);
+    setModalStack([id]);
+    setTabTicks((prev) => ({ ...prev, [id]: prev[id] + 1 }));
+  }, []);
+
+  const handleSelectTradingTab = useCallback(
+    (tabId) => {
+      if (activeModal === tabId) return;
+      if (tabId === 'trade' && !modalStack.includes('trade')) {
+        setTradeDraft({
+          nonce: Date.now(),
+          symbol: '',
+          stockName: '',
+          exchange: 'NSE',
+          action: 'Buy',
+          quantity: '',
+          marketPrice: '',
+        });
+      }
+      setModalStack((prev) => {
+        if (prev[prev.length - 1] === tabId) return prev;
+        const next = [...prev, tabId];
+        return next.length > 12 ? next.slice(next.length - 12) : next;
+      });
+      setTabTicks((prev) => ({ ...prev, [tabId]: prev[tabId] + 1 }));
+    },
+    [activeModal, modalStack]
+  );
+
+  const popTopModal = useCallback(() => {
+    if (modalStack.length <= 1 && externalOnly) {
+      setModalStack([]);
+      setExternalOnly(false);
+      onClose();
+      return;
+    }
+    setModalStack((prev) => prev.slice(0, -1));
+  }, [modalStack.length, externalOnly, onClose]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openExternalTrade: (draft) => {
+        setDropdownOpen(false);
+        setExternalOnly(true);
+        setTradeDraft({
+          nonce: Date.now(),
+          symbol: draft?.symbol || '',
+          stockName: draft?.stockName || draft?.symbol || '',
+          exchange: draft?.exchange === 'BSE' ? 'BSE' : 'NSE',
+          action: draft?.action === 'Sell' ? 'Sell' : 'Buy',
+          quantity: draft?.quantity ? String(draft.quantity) : '',
+          marketPrice: draft?.marketPrice ? String(draft.marketPrice) : '',
+        });
+        setModalStack(['trade']);
+        setTabTicks((prev) => ({ ...prev, trade: prev.trade + 1 }));
+      },
+      handleBackPress: () => {
+        if (orderDetailsBackRef.current) {
+          orderDetailsBackRef.current();
+          return true;
+        }
+        if (modalStack.length > 0) {
+          popTopModal();
+          return true;
+        }
+        return false;
+      },
+    }),
+    [modalStack.length, popTopModal]
+  );
 
   useEffect(() => {
     Animated.timing(progress, {
@@ -94,10 +189,10 @@ export default function SideDrawer({ visible, onClose }) {
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {/* Blurred backdrop */}
       <Animated.View
-        style={[StyleSheet.absoluteFill, { opacity: progress }]}
-        pointerEvents={visible ? 'auto' : 'none'}
+        style={[StyleSheet.absoluteFill, { opacity: externalOnly ? 0 : progress }]}
+        pointerEvents={visible && !externalOnly ? 'auto' : 'none'}
       >
-        {visible && (
+        {visible && !externalOnly && (
           <BlurView
             intensity={30}
             tint="dark"
@@ -110,12 +205,13 @@ export default function SideDrawer({ visible, onClose }) {
 
       {/* Sliding panel */}
       <Animated.View
-        pointerEvents={visible ? 'auto' : 'none'}
+        pointerEvents={visible && !externalOnly ? 'auto' : 'none'}
         style={[
           styles.drawer,
           {
             width: drawerWidth,
             paddingBottom: insets.bottom + 14,
+            opacity: externalOnly ? 0 : 1,
             transform: [{ translateX }],
           },
         ]}
@@ -226,8 +322,16 @@ export default function SideDrawer({ visible, onClose }) {
           <TouchableOpacity
             style={[styles.menuCard, styles.guideCardMargin]}
             onPress={() => {
-              setDropdownOpen(false);
-              setPaperTradingOpen(true);
+              setTradeDraft({
+                nonce: Date.now(),
+                symbol: '',
+                stockName: '',
+                exchange: 'NSE',
+                action: 'Buy',
+                quantity: '',
+                marketPrice: '',
+              });
+              openRootModal('trade');
             }}
             activeOpacity={0.82}
           >
@@ -251,10 +355,7 @@ export default function SideDrawer({ visible, onClose }) {
           {/* Order Report (All Saved Trade Summaries & Delete Icon) */}
           <TouchableOpacity
             style={[styles.menuCard, styles.guideCardMargin]}
-            onPress={() => {
-              setDropdownOpen(false);
-              setOrderReportOpen(true);
-            }}
+            onPress={() => openRootModal('report')}
             activeOpacity={0.82}
           >
             <LinearGradient
@@ -274,13 +375,33 @@ export default function SideDrawer({ visible, onClose }) {
             </LinearGradient>
           </TouchableOpacity>
 
+          {/* Holdings (Bought Stocks Ready to Sell) */}
+          <TouchableOpacity
+            style={[styles.menuCard, styles.guideCardMargin]}
+            onPress={() => openRootModal('holdings')}
+            activeOpacity={0.82}
+          >
+            <LinearGradient
+              colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.menuCardGrad}
+            >
+              <MaterialCommunityIcons name="briefcase-outline" size={20} color="#34D399" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.menuTitle}>Holdings</Text>
+                <Text style={styles.menuSub} numberOfLines={2}>
+                  Buy kiye gaye stocks dekhein aur seedhe Sell karein
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#34D399" />
+            </LinearGradient>
+          </TouchableOpacity>
+
           {/* Stock Market AI User Guide Entry — plain icon only (no box styling) */}
           <TouchableOpacity
             style={[styles.menuCard, styles.guideCardMargin]}
-            onPress={() => {
-              setDropdownOpen(false);
-              setGuideOpen(true);
-            }}
+            onPress={() => openRootModal('guide')}
             activeOpacity={0.82}
           >
             <LinearGradient
@@ -302,22 +423,61 @@ export default function SideDrawer({ visible, onClose }) {
         </ScrollView>
       </Animated.View>
 
-      <StockMarketGuideModal visible={guideOpen} onClose={() => setGuideOpen(false)} />
+      <StockMarketGuideModal
+        visible={modalStack.includes('guide')}
+        onClose={popTopModal}
+        disableBackHandler={activeModal !== 'guide'}
+        layerIndex={stackLayerOf('guide')}
+        activationKey={tabTicks.guide}
+      />
       <PaperTradingModal
-        visible={paperTradingOpen}
-        onClose={() => setPaperTradingOpen(false)}
-        onOpenOrderReport={() => {
-          setPaperTradingOpen(false);
-          setOrderReportOpen(true);
-        }}
+        visible={modalStack.includes('trade')}
+        onClose={popTopModal}
+        onOpenOrderReport={() => handleSelectTradingTab('report')}
+        initialDraft={tradeDraft}
+        disableBackHandler={activeModal !== 'trade'}
+        layerIndex={stackLayerOf('trade')}
+        activationKey={tabTicks.trade}
       />
       <OrderReportModal
-        visible={orderReportOpen}
-        onClose={() => setOrderReportOpen(false)}
+        visible={modalStack.includes('report')}
+        onClose={popTopModal}
+        onSelectTab={handleSelectTradingTab}
+        onDetailsBackRef={orderDetailsBackRef}
+        disableBackHandler={activeModal !== 'report'}
+        layerIndex={stackLayerOf('report')}
+        activationKey={tabTicks.report}
+      />
+      <HoldingsModal
+        visible={modalStack.includes('holdings')}
+        onClose={popTopModal}
+        onSelectTab={handleSelectTradingTab}
+        disableBackHandler={activeModal !== 'holdings'}
+        layerIndex={stackLayerOf('holdings')}
+        activationKey={tabTicks.holdings}
+        onSelectSell={(holding) => {
+          setTradeDraft({
+            nonce: Date.now(),
+            symbol: holding.symbol,
+            stockName: holding.stockName,
+            exchange: holding.exchange || 'NSE',
+            action: 'Sell',
+            quantity: holding.qty,
+            marketPrice: holding.livePrice > 0 ? holding.livePrice : holding.avgBuyPrice,
+          });
+          setModalStack((prev) => {
+            if (prev[prev.length - 1] === 'trade') return prev;
+            const next = [...prev, 'trade'];
+            return next.length > 12 ? next.slice(next.length - 12) : next;
+          });
+          setTabTicks((prev) => ({ ...prev, trade: prev.trade + 1 }));
+        }}
       />
     </View>
   );
-}
+});
+
+export default SideDrawer;
 
 const styles = StyleSheet.create({
   backdropTint: {
