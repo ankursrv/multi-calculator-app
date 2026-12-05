@@ -525,10 +525,11 @@ function MainApp() {
         })()}
           </SafeAreaView>
 
-          {/* App-wide left-to-right drawer (language + quick navigation) */}
+          {/* App-wide left-to-right drawer (language + stock tools only on Stock screen) */}
           <SideDrawer
             ref={sideDrawerRef}
             visible={drawerOpen}
+            isStockScreen={currentScreen === 'stock' || currentScreen === 'order-details'}
             onClose={() => setDrawerOpen(false)}
             onOpenOrderDetails={navigateToOrderDetails}
           />

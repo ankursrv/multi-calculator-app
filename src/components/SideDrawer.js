@@ -33,7 +33,7 @@ const LANGUAGE_OPTIONS = [
   { code: 'hi', label: 'Hindi', labelHi: 'हिंदी' },
 ];
 
-const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
+const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScreen = false }, ref) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { language, setLanguage } = useLanguage();
@@ -225,7 +225,9 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
-        <View style={styles.edgeGlow} pointerEvents="none" />
+
+        {/* Status Bar Spacer matching app top bar */}
+        <View style={{ height: insets.top, backgroundColor: '#030712' }} />
 
         {/* Drawer Header Bar */}
         <LinearGradient
@@ -233,13 +235,25 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
           locations={[0, 0.55, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0.9 }}
-          style={[styles.drawerHeader, { paddingTop: insets.top + 10 }]}
+          style={styles.drawerHeader}
         >
           <View style={styles.drawerHeaderLeft}>
-            <MaterialCommunityIcons name="calculator-variant" size={21} color="#34D399" />
-            <View>
+            <LinearGradient
+              colors={['#34D399', '#059669']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.drawerHeaderLogo}
+            >
+              <MaterialCommunityIcons name="calculator-variant" size={20} color="#FFFFFF" />
+            </LinearGradient>
+            <View style={styles.drawerHeaderTextWrap}>
               <Text style={styles.drawerHeaderTitle}>Menu</Text>
-              <Text style={styles.drawerHeaderSub}>Preferences &amp; Guide</Text>
+              <View style={styles.drawerHeaderSubRow}>
+                <Ionicons name="sparkles" size={10} color="#34D399" style={{ marginRight: 4 }} />
+                <Text style={styles.drawerHeaderSub} numberOfLines={1}>
+                  {isStockScreen ? 'Preferences & Guide' : 'Preferences'}
+                </Text>
+              </View>
             </View>
           </View>
 
@@ -321,108 +335,112 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
             </LinearGradient>
           </View>
 
-          {/* Paper Trading (Manual Entry based on AI Stock Analysis) */}
-          <TouchableOpacity
-            style={[styles.menuCard, styles.guideCardMargin]}
-            onPress={() => {
-              setTradeDraft({
-                nonce: Date.now(),
-                symbol: '',
-                stockName: '',
-                exchange: 'NSE',
-                action: 'Buy',
-                quantity: '',
-                marketPrice: '',
-              });
-              openRootModal('trade');
-            }}
-            activeOpacity={0.82}
-          >
-            <LinearGradient
-              colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuCardGrad}
-            >
-              <MaterialCommunityIcons name="swap-horizontal-circle-outline" size={20} color="#34D399" />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.menuTitle}>Trade Order</Text>
-                <Text style={styles.menuSub} numberOfLines={2}>
-                  NSE &amp; BSE stock Buy / Sell order place karein
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#34D399" />
-            </LinearGradient>
-          </TouchableOpacity>
+          {isStockScreen && (
+            <>
+              {/* Paper Trading (Manual Entry based on AI Stock Analysis) */}
+              <TouchableOpacity
+                style={[styles.menuCard, styles.guideCardMargin]}
+                onPress={() => {
+                  setTradeDraft({
+                    nonce: Date.now(),
+                    symbol: '',
+                    stockName: '',
+                    exchange: 'NSE',
+                    action: 'Buy',
+                    quantity: '',
+                    marketPrice: '',
+                  });
+                  openRootModal('trade');
+                }}
+                activeOpacity={0.82}
+              >
+                <LinearGradient
+                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.menuCardGrad}
+                >
+                  <MaterialCommunityIcons name="swap-horizontal-circle-outline" size={20} color="#34D399" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>Trade Order</Text>
+                    <Text style={styles.menuSub} numberOfLines={2}>
+                      NSE &amp; BSE stock Buy / Sell order place karein
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                </LinearGradient>
+              </TouchableOpacity>
 
-          {/* Order Report (All Saved Trade Summaries & Delete Icon) */}
-          <TouchableOpacity
-            style={[styles.menuCard, styles.guideCardMargin]}
-            onPress={() => openRootModal('report')}
-            activeOpacity={0.82}
-          >
-            <LinearGradient
-              colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuCardGrad}
-            >
-              <MaterialCommunityIcons name="clipboard-list-outline" size={20} color="#34D399" />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.menuTitle}>Order Report</Text>
-                <Text style={styles.menuSub} numberOfLines={2}>
-                  Har Buy / Sell order ki Pending ya Successful summary
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#34D399" />
-            </LinearGradient>
-          </TouchableOpacity>
+              {/* Order Report (All Saved Trade Summaries & Delete Icon) */}
+              <TouchableOpacity
+                style={[styles.menuCard, styles.guideCardMargin]}
+                onPress={() => openRootModal('report')}
+                activeOpacity={0.82}
+              >
+                <LinearGradient
+                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.menuCardGrad}
+                >
+                  <MaterialCommunityIcons name="clipboard-list-outline" size={20} color="#34D399" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>Order Report</Text>
+                    <Text style={styles.menuSub} numberOfLines={2}>
+                      Har Buy / Sell order ki Pending ya Successful summary
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                </LinearGradient>
+              </TouchableOpacity>
 
-          {/* Holdings (Bought Stocks Ready to Sell) */}
-          <TouchableOpacity
-            style={[styles.menuCard, styles.guideCardMargin]}
-            onPress={() => openRootModal('holdings')}
-            activeOpacity={0.82}
-          >
-            <LinearGradient
-              colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuCardGrad}
-            >
-              <MaterialCommunityIcons name="briefcase-outline" size={20} color="#34D399" />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.menuTitle}>Holdings</Text>
-                <Text style={styles.menuSub} numberOfLines={2}>
-                  Buy kiye gaye stocks dekhein aur seedhe Sell karein
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#34D399" />
-            </LinearGradient>
-          </TouchableOpacity>
+              {/* Holdings (Bought Stocks Ready to Sell) */}
+              <TouchableOpacity
+                style={[styles.menuCard, styles.guideCardMargin]}
+                onPress={() => openRootModal('holdings')}
+                activeOpacity={0.82}
+              >
+                <LinearGradient
+                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.menuCardGrad}
+                >
+                  <MaterialCommunityIcons name="briefcase-outline" size={20} color="#34D399" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>Holdings</Text>
+                    <Text style={styles.menuSub} numberOfLines={2}>
+                      Buy kiye gaye stocks dekhein aur seedhe Sell karein
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                </LinearGradient>
+              </TouchableOpacity>
 
-          {/* Stock Market AI User Guide Entry — plain icon only (no box styling) */}
-          <TouchableOpacity
-            style={[styles.menuCard, styles.guideCardMargin]}
-            onPress={() => openRootModal('guide')}
-            activeOpacity={0.82}
-          >
-            <LinearGradient
-              colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuCardGrad}
-            >
-              <MaterialCommunityIcons name="book-open-page-variant" size={20} color="#34D399" />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.menuTitle}>Stock Market User Guide</Text>
-                <Text style={styles.menuSub} numberOfLines={2}>
-                  Screen-by-screen details aur step-by-step kaise use karein
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#34D399" />
-            </LinearGradient>
-          </TouchableOpacity>
+              {/* Stock Market AI User Guide Entry — plain icon only (no box styling) */}
+              <TouchableOpacity
+                style={[styles.menuCard, styles.guideCardMargin]}
+                onPress={() => openRootModal('guide')}
+                activeOpacity={0.82}
+              >
+                <LinearGradient
+                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.menuCardGrad}
+                >
+                  <MaterialCommunityIcons name="book-open-page-variant" size={20} color="#34D399" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>Stock Market User Guide</Text>
+                    <Text style={styles.menuSub} numberOfLines={2}>
+                      Screen-by-screen details aur step-by-step kaise use karein
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                </LinearGradient>
+              </TouchableOpacity>
+            </>
+          )}
         </ScrollView>
       </Animated.View>
 
@@ -491,50 +509,57 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     left: 0,
-    borderTopRightRadius: 22,
-    borderBottomRightRadius: 22,
+    borderRadius: 0,
     overflow: 'hidden',
-    borderRightWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.22)',
     shadowColor: '#000000',
     shadowOffset: { width: 8, height: 0 },
     shadowOpacity: 0.55,
     shadowRadius: 18,
     elevation: 24,
   },
-  edgeGlow: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    right: 0,
-    width: 2,
-    backgroundColor: 'rgba(245, 158, 11, 0.28)',
-  },
   drawerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    height: 72,
     paddingHorizontal: 14,
-    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(52, 211, 153, 0.16)',
   },
   drawerHeaderLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
+    marginRight: 8,
+  },
+  drawerHeaderLogo: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  drawerHeaderTextWrap: {
+    flex: 1,
   },
   drawerHeaderTitle: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
     color: '#FFFFFF',
     letterSpacing: 0.2,
   },
+  drawerHeaderSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
   drawerHeaderSub: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '600',
     color: '#6EE7B7',
-    marginTop: 1,
   },
   headerShadowFade: {
     height: 10,
