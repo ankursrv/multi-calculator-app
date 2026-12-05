@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   ScrollView,
   StyleSheet,
   Text,
@@ -262,7 +263,11 @@ export default function PaperTradingModal({
           </TouchableOpacity>
         </LinearGradient>
 
-        {/* Full-Screen Body Container from Header down to Bottom Bar */}
+        {/* Full-Screen Body + Sticky Bar with KeyboardAvoidingView for mobile inputs */}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior="padding"
+        >
         <ScrollView
           style={styles.scroll}
           keyboardShouldPersistTaps="handled"
@@ -452,6 +457,7 @@ export default function PaperTradingModal({
             style={{ flex: 1 }}
           />
         </View>
+        </KeyboardAvoidingView>
       </View>
     </DrawerSlideModal>
   );

@@ -107,10 +107,12 @@ function MainApp() {
   // Shared Smart Bill / Khata State — khaali shuru, entries user khud add karega
   const [billList, setBillList] = useState([]);
 
-  // Smooth Screen Transition Animation (entrance-only fade + slide)
+  // Smooth Screen Transition Animation (starts strictly after new screen commits)
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const slideAnim = useRef(new Animated.Value(0)).current;
   const transitionRef = useRef(null);
+  const rafRef = useRef(null);
+  const hasMountedScreenRef = useRef(false);
   const currentScreenRef = useRef('home');
   const historyRef = useRef(['home']);
 
@@ -142,7 +144,7 @@ function MainApp() {
   }, [language, currentScreen]);
 
 
-    const switchScreen = (screenId, isBack = false) => {
+    const switchScreen = (screenId) => {
       if (currentScreenRef.current === screenId) return;
       currentScreenRef.current = screenId;
 
@@ -151,34 +153,18 @@ function MainApp() {
         setActiveBottomTab(screenId);
       }
 
-      // Switch content immediately, then animate ONLY the new screen in.
-      // No fade-out phase = zero blank/hidden delay and no double-latency feel.
-      setCurrentScreen(screenId);
-
-      // Stop any in-flight animation so rapid taps never stack/glitch transitions
+      // Stop any in-flight animation/frame and hide pre-swap frame so old screen never flashes
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       if (transitionRef.current) transitionRef.current.stop();
 
-      // Match Hamburger drawer smooth horizontal cubic slide animation
-      const duration = isBack ? 240 : 300;
-      fadeAnim.setValue(isBack ? 0.85 : 0);
-      slideAnim.setValue(isBack ? 24 : -Math.min(120, Math.round(screenWidth * 0.28)));
+      fadeAnim.setValue(0);
+      slideAnim.setValue(-Math.min(72, Math.round(screenWidth * 0.16)));
 
-      transitionRef.current = Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration,
-          isInteraction: false,
-          useNativeDriver: true,
-        }),
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration,
-          easing: Easing.out(Easing.cubic),
-          isInteraction: false,
-          useNativeDriver: true,
-        }),
-      ]);
-      transitionRef.current.start();
+      // Switch screen; the [currentScreen] effect starts the animation after React commits
+      setCurrentScreen(screenId);
     };
 
     const navigateTo = (screenId) => {
@@ -194,7 +180,7 @@ function MainApp() {
         }
       }
 
-      switchScreen(screenId, false);
+      switchScreen(screenId);
     };
 
     const goBack = () => {
@@ -206,44 +192,69 @@ function MainApp() {
       if (historyRef.current.length > 1) {
         historyRef.current.pop(); // remove current screen
         const prevScreen = historyRef.current[historyRef.current.length - 1];
-        switchScreen(prevScreen, true);
+        switchScreen(prevScreen);
         return true;
       }
 
       // Fallback: if on another screen but history <= 1, go back to home
       historyRef.current = ['home'];
-      switchScreen('home', true);
+      switchScreen('home');
       return true;
     };
 
     const navigateToOrderDetails = (order) => {
       setOrderReportSourceScreen(currentScreenRef.current);
       setOrderForDetails(order);
-      setCurrentScreen('order-details');
       currentScreenRef.current = 'order-details';
       historyRef.current.push('order-details');
       if (historyRef.current.length > 30) {
         historyRef.current.splice(1, 1);
       }
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (transitionRef.current) transitionRef.current.stop();
       fadeAnim.setValue(0);
-      slideAnim.setValue(-Math.min(120, Math.round(screenWidth * 0.28)));
-      transitionRef.current = Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 300,
-          isInteraction: false,
-          useNativeDriver: true,
-        }),
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration: 300,
-          easing: Easing.out(Easing.cubic),
-          isInteraction: false,
-          useNativeDriver: true,
-        }),
-      ]);
-      transitionRef.current.start();
+      slideAnim.setValue(-Math.min(72, Math.round(screenWidth * 0.16)));
+      setCurrentScreen('order-details');
     };
+
+    useEffect(() => {
+      if (!hasMountedScreenRef.current) {
+        hasMountedScreenRef.current = true;
+        return undefined;
+      }
+
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        transitionRef.current = Animated.parallel([
+          Animated.timing(fadeAnim, {
+            toValue: 1,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            isInteraction: false,
+            useNativeDriver: true,
+          }),
+          Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            isInteraction: false,
+            useNativeDriver: true,
+          }),
+        ]);
+        transitionRef.current.start();
+      });
+
+      return () => {
+        if (rafRef.current) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        if (transitionRef.current) transitionRef.current.stop();
+      };
+    }, [currentScreen, fadeAnim, slideAnim]);
 
     useEffect(() => {
       const onBackPress = () => {
@@ -525,10 +536,11 @@ function MainApp() {
         })()}
           </SafeAreaView>
 
-          {/* App-wide left-to-right drawer (language + stock tools only on Stock screen) */}
+          {/* App-wide left-to-right drawer (theme matches Home card + stock tools only on Stock screen) */}
           <SideDrawer
             ref={sideDrawerRef}
             visible={drawerOpen}
+            currentScreen={currentScreen}
             isStockScreen={currentScreen === 'stock' || currentScreen === 'order-details'}
             onClose={() => setDrawerOpen(false)}
             onOpenOrderDetails={navigateToOrderDetails}

@@ -33,7 +33,123 @@ const LANGUAGE_OPTIONS = [
   { code: 'hi', label: 'Hindi', labelHi: 'हिंदी' },
 ];
 
-const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScreen = false }, ref) {
+// Matches each Home screen card's color theme
+const DRAWER_THEMES = {
+  amber: {
+    bodyGradient: ['#0B1220', '#181110', '#140C08'],
+    headerGradient: ['#0B1220', '#1F1510', '#381B0C'],
+    headerBorder: 'rgba(245, 158, 11, 0.22)',
+    logoGradient: ['#FFAA00', '#FF7700', '#F54A00'],
+    subtitle: '#FCD34D',
+    shadowFade: ['rgba(245, 158, 11, 0.16)', 'rgba(245, 158, 11, 0)'],
+    cardGradient: ['rgba(245, 158, 11, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(245, 158, 11, 0.34)',
+    divider: 'rgba(245, 158, 11, 0.22)',
+    activeItemBg: 'rgba(245, 158, 11, 0.14)',
+    accent: '#F59E0B',
+    accentLight: '#FCD34D',
+  },
+  kharcha: {
+    bodyGradient: ['#0B1220', '#0E1C20', '#091714'],
+    headerGradient: ['#0B1220', '#12252C', '#0E3A2C'],
+    headerBorder: 'rgba(52, 211, 153, 0.18)',
+    logoGradient: ['#34D399', '#059669'],
+    subtitle: '#6EE7B7',
+    shadowFade: ['rgba(16, 185, 129, 0.16)', 'rgba(16, 185, 129, 0)'],
+    cardGradient: ['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(52, 211, 153, 0.32)',
+    divider: 'rgba(52, 211, 153, 0.2)',
+    activeItemBg: 'rgba(52, 211, 153, 0.12)',
+    accent: '#34D399',
+    accentLight: '#6EE7B7',
+  },
+  fd: {
+    bodyGradient: ['#0B1220', '#0E182D', '#0A1324'],
+    headerGradient: ['#0B1220', '#12213F', '#0E2E63'],
+    headerBorder: 'rgba(56, 189, 248, 0.2)',
+    logoGradient: ['#38BDF8', '#2563EB'],
+    subtitle: '#7DD3FC',
+    shadowFade: ['rgba(56, 189, 248, 0.16)', 'rgba(56, 189, 248, 0)'],
+    cardGradient: ['rgba(56, 189, 248, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(56, 189, 248, 0.34)',
+    divider: 'rgba(56, 189, 248, 0.22)',
+    activeItemBg: 'rgba(56, 189, 248, 0.14)',
+    accent: '#38BDF8',
+    accentLight: '#7DD3FC',
+  },
+  bill: {
+    bodyGradient: ['#0B1220', '#141126', '#100D1E'],
+    headerGradient: ['#0B1220', '#1B1634', '#3A1E70'],
+    headerBorder: 'rgba(167, 139, 250, 0.22)',
+    logoGradient: ['#A78BFA', '#7C3AED'],
+    subtitle: '#C4B5FD',
+    shadowFade: ['rgba(167, 139, 250, 0.16)', 'rgba(167, 139, 250, 0)'],
+    cardGradient: ['rgba(167, 139, 250, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(167, 139, 250, 0.34)',
+    divider: 'rgba(167, 139, 250, 0.22)',
+    activeItemBg: 'rgba(167, 139, 250, 0.14)',
+    accent: '#A78BFA',
+    accentLight: '#C4B5FD',
+  },
+  gold: {
+    bodyGradient: ['#0B1220', '#1A1309', '#120C05'],
+    headerGradient: ['#0B1220', '#2A1A08', '#4A2D06'],
+    headerBorder: 'rgba(252, 211, 77, 0.22)',
+    logoGradient: ['#FDE68A', '#F59E0B'],
+    subtitle: '#FDE68A',
+    shadowFade: ['rgba(245, 158, 11, 0.16)', 'rgba(245, 158, 11, 0)'],
+    cardGradient: ['rgba(245, 158, 11, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(252, 211, 77, 0.34)',
+    divider: 'rgba(252, 211, 77, 0.22)',
+    activeItemBg: 'rgba(252, 211, 77, 0.14)',
+    accent: '#FCD34D',
+    accentLight: '#FDE68A',
+  },
+  calendar: {
+    bodyGradient: ['#0B1220', '#1A0D12', '#13080D'],
+    headerGradient: ['#0B1220', '#2B0F14', '#6B1A24'],
+    headerBorder: 'rgba(253, 186, 116, 0.22)',
+    logoGradient: ['#FDBA74', '#E11D48'],
+    subtitle: '#FDBA74',
+    shadowFade: ['rgba(225, 29, 72, 0.18)', 'rgba(225, 29, 72, 0)'],
+    cardGradient: ['rgba(225, 29, 72, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(253, 186, 116, 0.34)',
+    divider: 'rgba(253, 186, 116, 0.22)',
+    activeItemBg: 'rgba(253, 186, 116, 0.14)',
+    accent: '#FDBA74',
+    accentLight: '#FDBA74',
+  },
+  stock: {
+    bodyGradient: ['#0B1220', '#0D1D1E', '#081414'],
+    headerGradient: ['#0B1220', '#0D2626', '#063B31'],
+    headerBorder: 'rgba(52, 211, 153, 0.18)',
+    logoGradient: ['#34D399', '#0D9488'],
+    subtitle: '#6EE7B7',
+    shadowFade: ['rgba(16, 185, 129, 0.16)', 'rgba(16, 185, 129, 0)'],
+    cardGradient: ['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)'],
+    cardBorder: 'rgba(52, 211, 153, 0.32)',
+    divider: 'rgba(52, 211, 153, 0.2)',
+    activeItemBg: 'rgba(52, 211, 153, 0.12)',
+    accent: '#34D399',
+    accentLight: '#6EE7B7',
+  },
+};
+
+const SCREEN_THEME_MAP = {
+  kharcha: 'kharcha',
+  fd: 'fd',
+  bill: 'bill',
+  gold: 'gold',
+  calendar: 'calendar',
+  stock: 'stock',
+  'order-details': 'stock',
+};
+
+const SideDrawer = forwardRef(function SideDrawer(
+  { visible, onClose, isStockScreen = false, currentScreen = 'home' },
+  ref
+) {
+  const theme = DRAWER_THEMES[SCREEN_THEME_MAP[currentScreen]] || DRAWER_THEMES.amber;
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { language, setLanguage } = useLanguage();
@@ -220,7 +336,7 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
         ]}
       >
         <LinearGradient
-          colors={['#0B1220', '#101A2C', '#0A111F']}
+          colors={theme.bodyGradient}
           locations={[0, 0.45, 1]}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
@@ -231,15 +347,15 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
 
         {/* Drawer Header Bar */}
         <LinearGradient
-          colors={['#0B1220', '#0B1F1A', '#06281E']}
+          colors={theme.headerGradient}
           locations={[0, 0.55, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0.9 }}
-          style={styles.drawerHeader}
+          style={[styles.drawerHeader, { borderBottomColor: theme.headerBorder }]}
         >
           <View style={styles.drawerHeaderLeft}>
             <LinearGradient
-              colors={['#34D399', '#059669']}
+              colors={theme.logoGradient}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.drawerHeaderLogo}
@@ -249,8 +365,8 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
             <View style={styles.drawerHeaderTextWrap}>
               <Text style={styles.drawerHeaderTitle}>Menu</Text>
               <View style={styles.drawerHeaderSubRow}>
-                <Ionicons name="sparkles" size={10} color="#34D399" style={{ marginRight: 4 }} />
-                <Text style={styles.drawerHeaderSub} numberOfLines={1}>
+                <Ionicons name="sparkles" size={10} color={theme.accent} style={{ marginRight: 4 }} />
+                <Text style={[styles.drawerHeaderSub, { color: theme.subtitle }]} numberOfLines={1}>
                   {isStockScreen ? 'Preferences & Guide' : 'Preferences'}
                 </Text>
               </View>
@@ -269,7 +385,7 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
           </TouchableOpacity>
         </LinearGradient>
         <LinearGradient
-          colors={['rgba(16, 185, 129, 0.16)', 'rgba(16, 185, 129, 0)']}
+          colors={theme.shadowFade}
           style={styles.headerShadowFade}
           pointerEvents="none"
         />
@@ -280,9 +396,9 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
           showsVerticalScrollIndicator={false}
         >
           {/* Language selector: single expandable card with smooth open/close animation */}
-          <View style={[styles.menuCard, styles.languageWrap]}>
+          <View style={[styles.menuCard, styles.languageWrap, { borderColor: theme.cardBorder }]}>
             <LinearGradient
-              colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+              colors={theme.cardGradient}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.languageCardGrad}
@@ -293,14 +409,14 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
                 activeOpacity={0.8}
               >
                 <View style={styles.languageTitleLeft}>
-                  <Ionicons name="language-outline" size={18} color="#34D399" />
+                  <Ionicons name="language-outline" size={18} color={theme.accent} />
                   <Text style={styles.menuTitle}>Language</Text>
                 </View>
 
                 <View style={styles.trigger}>
                   <Text style={styles.triggerText}>{optionLabel(selectedOption)}</Text>
                   <Animated.View style={{ transform: [{ rotate: chevronRotate }] }}>
-                    <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                    <Ionicons name="chevron-forward" size={18} color={theme.accent} />
                   </Animated.View>
                 </View>
               </TouchableOpacity>
@@ -312,22 +428,28 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
                   { maxHeight: expandHeight, opacity: expandAnim },
                 ]}
               >
-                <View style={styles.inlineDivider} />
+                <View style={[styles.inlineDivider, { backgroundColor: theme.divider }]} />
                 {LANGUAGE_OPTIONS.map((option) => {
                   const selected = option.code === language;
                   return (
                     <TouchableOpacity
                       key={option.code}
-                      style={[styles.dropdownItem, selected && styles.dropdownItemActive]}
+                      style={[
+                        styles.dropdownItem,
+                        selected && { backgroundColor: theme.activeItemBg },
+                      ]}
                       onPress={() => handleSelect(option.code)}
                       activeOpacity={0.8}
                     >
                       <Text
-                        style={[styles.dropdownItemText, selected && styles.dropdownItemTextActive]}
+                        style={[
+                          styles.dropdownItemText,
+                          selected && [styles.dropdownItemTextActive, { color: theme.accentLight }],
+                        ]}
                       >
                         {optionLabel(option)}
                       </Text>
-                      {selected && <Ionicons name="checkmark" size={16} color="#34D399" />}
+                      {selected && <Ionicons name="checkmark" size={16} color={theme.accent} />}
                     </TouchableOpacity>
                   );
                 })}
@@ -339,7 +461,7 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
             <>
               {/* Paper Trading (Manual Entry based on AI Stock Analysis) */}
               <TouchableOpacity
-                style={[styles.menuCard, styles.guideCardMargin]}
+                style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
                 onPress={() => {
                   setTradeDraft({
                     nonce: Date.now(),
@@ -355,88 +477,88 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose, isStockScr
                 activeOpacity={0.82}
               >
                 <LinearGradient
-                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  colors={theme.cardGradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.menuCardGrad}
                 >
-                  <MaterialCommunityIcons name="swap-horizontal-circle-outline" size={20} color="#34D399" />
+                  <MaterialCommunityIcons name="swap-horizontal-circle-outline" size={20} color={theme.accent} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.menuTitle}>Trade Order</Text>
                     <Text style={styles.menuSub} numberOfLines={2}>
                       NSE &amp; BSE stock Buy / Sell order place karein
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                  <Ionicons name="chevron-forward" size={18} color={theme.accent} />
                 </LinearGradient>
               </TouchableOpacity>
 
               {/* Order Report (All Saved Trade Summaries & Delete Icon) */}
               <TouchableOpacity
-                style={[styles.menuCard, styles.guideCardMargin]}
+                style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
                 onPress={() => openRootModal('report')}
                 activeOpacity={0.82}
               >
                 <LinearGradient
-                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  colors={theme.cardGradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.menuCardGrad}
                 >
-                  <MaterialCommunityIcons name="clipboard-list-outline" size={20} color="#34D399" />
+                  <MaterialCommunityIcons name="clipboard-list-outline" size={20} color={theme.accent} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.menuTitle}>Order Report</Text>
                     <Text style={styles.menuSub} numberOfLines={2}>
                       Har Buy / Sell order ki Pending ya Successful summary
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                  <Ionicons name="chevron-forward" size={18} color={theme.accent} />
                 </LinearGradient>
               </TouchableOpacity>
 
               {/* Holdings (Bought Stocks Ready to Sell) */}
               <TouchableOpacity
-                style={[styles.menuCard, styles.guideCardMargin]}
+                style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
                 onPress={() => openRootModal('holdings')}
                 activeOpacity={0.82}
               >
                 <LinearGradient
-                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  colors={theme.cardGradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.menuCardGrad}
                 >
-                  <MaterialCommunityIcons name="briefcase-outline" size={20} color="#34D399" />
+                  <MaterialCommunityIcons name="briefcase-outline" size={20} color={theme.accent} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.menuTitle}>Holdings</Text>
                     <Text style={styles.menuSub} numberOfLines={2}>
                       Buy kiye gaye stocks dekhein aur seedhe Sell karein
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                  <Ionicons name="chevron-forward" size={18} color={theme.accent} />
                 </LinearGradient>
               </TouchableOpacity>
 
               {/* Stock Market AI User Guide Entry — plain icon only (no box styling) */}
               <TouchableOpacity
-                style={[styles.menuCard, styles.guideCardMargin]}
+                style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
                 onPress={() => openRootModal('guide')}
                 activeOpacity={0.82}
               >
                 <LinearGradient
-                  colors={['rgba(16, 185, 129, 0.16)', 'rgba(15, 23, 42, 0.85)']}
+                  colors={theme.cardGradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.menuCardGrad}
                 >
-                  <MaterialCommunityIcons name="book-open-page-variant" size={20} color="#34D399" />
+                  <MaterialCommunityIcons name="book-open-page-variant" size={20} color={theme.accent} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.menuTitle}>Stock Market User Guide</Text>
                     <Text style={styles.menuSub} numberOfLines={2}>
                       Screen-by-screen details aur step-by-step kaise use karein
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color="#34D399" />
+                  <Ionicons name="chevron-forward" size={18} color={theme.accent} />
                 </LinearGradient>
               </TouchableOpacity>
             </>
