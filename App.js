@@ -393,7 +393,7 @@ function MainApp() {
                 setCurrentScreen(sourceScreen);
                 currentScreenRef.current = sourceScreen;
                 setDrawerOpen(true);
-                setOrderReportOpen(true);
+                sideDrawerRef.current?.openOrderReport();
               }}
             />
           )}

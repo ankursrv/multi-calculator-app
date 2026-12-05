@@ -119,6 +119,9 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
         setModalStack(['trade']);
         setTabTicks((prev) => ({ ...prev, trade: prev.trade + 1 }));
       },
+      openOrderReport: () => {
+        handleSelectTradingTab('report');
+      },
       handleBackPress: () => {
         if (orderDetailsBackRef.current) {
           orderDetailsBackRef.current();
@@ -131,7 +134,7 @@ const SideDrawer = forwardRef(function SideDrawer({ visible, onClose }, ref) {
         return false;
       },
     }),
-    [modalStack.length, popTopModal]
+    [handleSelectTradingTab, modalStack.length, popTopModal]
   );
 
   useEffect(() => {
