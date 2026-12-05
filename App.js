@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   StyleSheet,
   Text,
@@ -18,7 +18,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors } from './src/theme/colors';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
+<<<<<<< HEAD
 import { LocationShareProvider } from './src/context/LocationShareContext';
+=======
+import DrawerContext from './src/context/DrawerContext';
+import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
+import { DEFAULT_CITY, getGrahaRashiChakra, warmPanchangDays } from './src/utils/hinduPanchang';
+import SideDrawer from './src/components/SideDrawer';
+>>>>>>> 9cfa42496923b56a622cc93603a2b45af7fcac1a
 
 // Screens
 import HomeScreen from './src/screens/HomeScreen';
@@ -79,8 +86,20 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 function MainApp() {
   const insets = useSafeAreaInsets();
   const { expensesStorageKey } = useAuth();
+  const { language } = useLanguage();
+
   const [currentScreen, setCurrentScreen] = useState('home');
   const [activeBottomTab, setActiveBottomTab] = useState('home');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // App-wide side drawer controls (ScreenHeader reads openDrawer from this)
+  const drawerValue = useMemo(
+    () => ({
+      openDrawer: () => setDrawerOpen(true),
+      closeDrawer: () => setDrawerOpen(false),
+    }),
+    []
+  );
 
   // Shared Smart Bill / Khata State — khaali shuru, entries user khud add karega
   const [billList, setBillList] = useState([]);
@@ -91,6 +110,34 @@ function MainApp() {
   const transitionRef = useRef(null);
   const currentScreenRef = useRef('home');
   const historyRef = useRef(['home']);
+
+  // Warm the panchang cache gently while on Home, one month at a time.
+  // Cancelled as soon as the user navigates (e.g. opens the calendar), so it
+  // never competes with the screen that needs the calculations.
+  useEffect(() => {
+    if (currentScreen !== 'home') return undefined;
+    let cancelled = false;
+    let cancelWarm = null;
+    // Let the first paint / navigation settle before warming in the background
+    const startTimer = setTimeout(() => {
+      if (cancelled) return;
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = now.getMonth() + 1;
+      const ny = m === 12 ? y + 1 : y;
+      const nm = m === 12 ? 1 : m + 1;
+      getGrahaRashiChakra(y, m, now.getDate(), DEFAULT_CITY);
+      cancelWarm = warmPanchangDays(y, m, DEFAULT_CITY, language, null, () => {
+        if (!cancelled) cancelWarm = warmPanchangDays(ny, nm, DEFAULT_CITY, language);
+      });
+    }, 500);
+    return () => {
+      cancelled = true;
+      clearTimeout(startTimer);
+      if (cancelWarm) cancelWarm();
+    };
+  }, [language, currentScreen]);
+
 
     const switchScreen = (screenId, isBack = false) => {
       if (currentScreenRef.current === screenId) return;
@@ -107,19 +154,25 @@ function MainApp() {
 
       // Stop any in-flight animation so rapid taps never stack/glitch transitions
       if (transitionRef.current) transitionRef.current.stop();
-      fadeAnim.setValue(0);
-      slideAnim.setValue(isBack ? -10 : 14);
+
+      // Back must feel instant: start nearly visible with a short travel.
+      // Forward navigation keeps the fuller 220ms entrance.
+      const duration = isBack ? 140 : 220;
+      fadeAnim.setValue(isBack ? 0.88 : 0);
+      slideAnim.setValue(isBack ? -6 : 14);
 
       transitionRef.current = Animated.parallel([
         Animated.timing(fadeAnim, {
           toValue: 1,
-          duration: 220,
+          duration,
+          isInteraction: false,
           useNativeDriver: true,
         }),
         Animated.timing(slideAnim, {
           toValue: 0,
-          duration: 220,
+          duration,
           easing: Easing.out(Easing.quad),
+          isInteraction: false,
           useNativeDriver: true,
         }),
       ]);
@@ -163,6 +216,11 @@ function MainApp() {
 
     useEffect(() => {
       const onBackPress = () => {
+        // Drawer open? Close it first instead of leaving the screen
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          return true;
+        }
         return goBack();
       };
 
@@ -178,7 +236,7 @@ function MainApp() {
           BackHandler.removeEventListener('hardwareBackPress', onBackPress);
         }
       };
-    }, []);
+    }, [drawerOpen]);
 
     const handleAddItemToBill = (newItem) => {
       setBillList((prev) => [newItem, ...prev]);
@@ -229,8 +287,10 @@ function MainApp() {
     ];
 
     return (
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <StatusBar style="light" backgroundColor={Colors.bgDark} />
+      <DrawerContext.Provider value={drawerValue}>
+        <View style={styles.appRoot}>
+          <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+            <StatusBar style="light" backgroundColor={Colors.bgDark} />
 
         {/* Screen Content with Smooth Animation */}
         <Animated.View
@@ -247,13 +307,7 @@ function MainApp() {
           )}
 
           {currentScreen === 'kirana' && (
-            <KiranaCalculator
-              onBack={() => goBack()}
-              onSaveToBill={(item) => {
-                handleAddItemToBill(item);
-                navigateTo('bill');
-              }}
-            />
+            <KiranaCalculator onBack={() => goBack()} />
           )}
 
           {currentScreen === 'standard' && (
@@ -424,7 +478,15 @@ function MainApp() {
             </View>
           );
         })()}
-      </SafeAreaView>
+          </SafeAreaView>
+
+          {/* App-wide left-to-right drawer (language + quick navigation) */}
+          <SideDrawer
+            visible={drawerOpen}
+            onClose={() => setDrawerOpen(false)}
+          />
+        </View>
+      </DrawerContext.Provider>
     );
   }
 
@@ -432,15 +494,25 @@ function MainApp() {
     return (
       <SafeAreaProvider>
         <AuthProvider>
+<<<<<<< HEAD
           <LocationShareProvider>
             <MainApp />
           </LocationShareProvider>
+=======
+          <LanguageProvider>
+            <MainApp />
+          </LanguageProvider>
+>>>>>>> 9cfa42496923b56a622cc93603a2b45af7fcac1a
         </AuthProvider>
       </SafeAreaProvider>
     );
   }
 
   const styles = StyleSheet.create({
+    appRoot: {
+      flex: 1,
+      backgroundColor: Colors.bgDark,
+    },
     safeArea: {
       flex: 1,
       backgroundColor: Colors.bgDark,

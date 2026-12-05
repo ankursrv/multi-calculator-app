@@ -25,6 +25,7 @@
     "plugins": [
       "expo-font",
       "expo-sharing",
+<<<<<<< HEAD
       [
         "expo-location",
         {
@@ -35,6 +36,9 @@
           "isAndroidForegroundServiceEnabled": true
         }
       ]
+=======
+      "expo-status-bar"
+>>>>>>> 9cfa42496923b56a622cc93603a2b45af7fcac1a
     ],
     "extra": {
       "eas": {
