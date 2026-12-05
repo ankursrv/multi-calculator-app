@@ -35,6 +35,8 @@ import KharchaTrackerScreen from './src/screens/KharchaTrackerScreen';
 import FdCalculator from './src/screens/FdCalculator';
 import GoldRateScreen from './src/screens/GoldRateScreen';
 import TyohaarCalendarScreen from './src/screens/TyohaarCalendarScreen';
+import StockMarketScreen from './src/screens/StockMarketScreen';
+import OrderDetailsScreen from './src/screens/OrderDetailsScreen';
 
 // Global Web Style to remove focus-visible outlines from all input boxes
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -83,14 +85,21 @@ function MainApp() {
   const { language } = useLanguage();
 
   const [currentScreen, setCurrentScreen] = useState('home');
+  const [orderForDetails, setOrderForDetails] = useState(null);
+  const [orderReportSourceScreen, setOrderReportSourceScreen] = useState('home');
   const [activeBottomTab, setActiveBottomTab] = useState('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const sideDrawerRef = useRef(null);
 
-  // App-wide side drawer controls (ScreenHeader reads openDrawer from this)
+  // App-wide side drawer controls (ScreenHeader & Intraday Buy/Sell read from this)
   const drawerValue = useMemo(
     () => ({
       openDrawer: () => setDrawerOpen(true),
       closeDrawer: () => setDrawerOpen(false),
+      openTradeOrder: (draft) => {
+        setDrawerOpen(true);
+        sideDrawerRef.current?.openExternalTrade(draft);
+      },
     }),
     []
   );
@@ -149,11 +158,10 @@ function MainApp() {
       // Stop any in-flight animation so rapid taps never stack/glitch transitions
       if (transitionRef.current) transitionRef.current.stop();
 
-      // Back must feel instant: start nearly visible with a short travel.
-      // Forward navigation keeps the fuller 220ms entrance.
-      const duration = isBack ? 140 : 220;
-      fadeAnim.setValue(isBack ? 0.88 : 0);
-      slideAnim.setValue(isBack ? -6 : 14);
+      // Match Hamburger drawer smooth horizontal cubic slide animation
+      const duration = isBack ? 240 : 300;
+      fadeAnim.setValue(isBack ? 0.85 : 0);
+      slideAnim.setValue(isBack ? 24 : -Math.min(120, Math.round(screenWidth * 0.28)));
 
       transitionRef.current = Animated.parallel([
         Animated.timing(fadeAnim, {
@@ -165,7 +173,7 @@ function MainApp() {
         Animated.timing(slideAnim, {
           toValue: 0,
           duration,
-          easing: Easing.out(Easing.quad),
+          easing: Easing.out(Easing.cubic),
           isInteraction: false,
           useNativeDriver: true,
         }),
@@ -208,10 +216,42 @@ function MainApp() {
       return true;
     };
 
+    const navigateToOrderDetails = (order) => {
+      setOrderReportSourceScreen(currentScreenRef.current);
+      setOrderForDetails(order);
+      setCurrentScreen('order-details');
+      currentScreenRef.current = 'order-details';
+      historyRef.current.push('order-details');
+      if (historyRef.current.length > 30) {
+        historyRef.current.splice(1, 1);
+      }
+      fadeAnim.setValue(0);
+      slideAnim.setValue(-Math.min(120, Math.round(screenWidth * 0.28)));
+      transitionRef.current = Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 300,
+          isInteraction: false,
+          useNativeDriver: true,
+        }),
+        Animated.timing(slideAnim, {
+          toValue: 0,
+          duration: 300,
+          easing: Easing.out(Easing.cubic),
+          isInteraction: false,
+          useNativeDriver: true,
+        }),
+      ]);
+      transitionRef.current.start();
+    };
+
     useEffect(() => {
       const onBackPress = () => {
-        // Drawer open? Close it first instead of leaving the screen
+        // Drawer open? Pop one step inside SideDrawer modals first before closing drawer
         if (drawerOpen) {
+          if (sideDrawerRef.current && sideDrawerRef.current.handleBackPress()) {
+            return true;
+          }
           setDrawerOpen(false);
           return true;
         }
@@ -292,7 +332,7 @@ function MainApp() {
             styles.contentContainer,
             {
               opacity: fadeAnim,
-              transform: [{ translateY: slideAnim }],
+              transform: [{ translateX: slideAnim }],
             },
           ]}
         >
@@ -338,6 +378,24 @@ function MainApp() {
 
           {currentScreen === 'calendar' && (
           <TyohaarCalendarScreen onBack={() => goBack()} />
+          )}
+
+          {currentScreen === 'stock' && (
+          <StockMarketScreen onBack={() => goBack()} />
+          )}
+
+          {currentScreen === 'order-details' && (
+            <OrderDetailsScreen
+              order={orderForDetails}
+              onBack={() => {
+                setOrderForDetails(null);
+                const sourceScreen = orderReportSourceScreen || 'home';
+                setCurrentScreen(sourceScreen);
+                currentScreenRef.current = sourceScreen;
+                setDrawerOpen(true);
+                setOrderReportOpen(true);
+              }}
+            />
           )}
         </Animated.View>
 
@@ -469,8 +527,10 @@ function MainApp() {
 
           {/* App-wide left-to-right drawer (language + quick navigation) */}
           <SideDrawer
+            ref={sideDrawerRef}
             visible={drawerOpen}
             onClose={() => setDrawerOpen(false)}
+            onOpenOrderDetails={navigateToOrderDetails}
           />
         </View>
       </DrawerContext.Provider>

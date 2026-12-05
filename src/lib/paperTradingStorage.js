@@ -1,0 +1,384 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const ORDER_REPORT_KEY_PREFIX = '@paper_order_report_v1_';
+
+function round2(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
+export async function loadOrderReport(userScope = 'guest') {
+  try {
+    const raw = await AsyncStorage.getItem(`${ORDER_REPORT_KEY_PREFIX}${userScope}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_e) {
+    return [];
+  }
+}
+
+export async function saveOrderReport(userScope = 'guest', orders = []) {
+  try {
+    await AsyncStorage.setItem(
+      `${ORDER_REPORT_KEY_PREFIX}${userScope}`,
+      JSON.stringify(orders)
+    );
+  } catch (_e) {
+    // ignore storage errors
+  }
+}
+
+export async function appendOrderReport(userScope = 'guest', orderSummary) {
+  const existing = await loadOrderReport(userScope);
+  const next = [orderSummary, ...existing];
+  await saveOrderReport(userScope, next);
+  return next;
+}
+
+export async function deleteOrderReportEntry(userScope = 'guest', orderId) {
+  const existing = await loadOrderReport(userScope);
+  const next = existing.filter((o) => o.id !== orderId);
+  await saveOrderReport(userScope, next);
+  return next;
+}
+
+/**
+ * Builds a Trade Order summary record from the Trade Order form inputs.
+ * No fields are mandatory; incomplete or untriggered limit orders stay 'Pending',
+ * while valid market/matched orders become 'Successful'.
+ */
+export function buildTradeOrderRecord({
+  exchange = 'NSE',
+  symbol = '',
+  stockName = '',
+  mcId = '',
+  action = 'Buy',
+  quantity = 0,
+  marketPrice = 0,
+  triggerPrice = 0,
+  previousClose = 0,
+  dayChange = 0,
+  dayChangePct = 0,
+}) {
+  const cleanSym = String(symbol || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9&-]/g, '');
+  const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+  const mPrice = round2(marketPrice);
+  const tPrice = round2(triggerPrice);
+  const normalizedAction = action === 'Sell' ? 'Sell' : 'Buy';
+
+  const hasValidStock = cleanSym.length > 0;
+  const hasValidQty = qty > 0;
+  const hasValidPrice = mPrice > 0 || tPrice > 0;
+
+  let status = 'Pending';
+  let triggerDirection = 'MARKET';
+  let executionPrice = mPrice > 0 ? mPrice : tPrice;
+
+  if (hasValidStock && hasValidQty && hasValidPrice) {
+    if (tPrice <= 0 || mPrice <= 0 || Math.abs(tPrice - mPrice) < 0.01) {
+      // Market order or trigger matches current price -> immediate execution
+      status = 'Successful';
+      executionPrice = tPrice > 0 ? tPrice : mPrice;
+    } else {
+      // Pending until live market price reaches user's Trigger Price
+      status = 'Pending';
+      triggerDirection = tPrice < mPrice ? 'DOWN' : 'UP';
+    }
+  }
+
+  const totalValue = round2(qty * (executionPrice || 0));
+  const ordPrice = tPrice > 0 ? tPrice : mPrice;
+  const now = Date.now();
+
+  return {
+    id: `ORD_${cleanSym || 'ORDER'}_${now}`,
+    exchange: exchange === 'BSE' ? 'BSE' : 'NSE',
+    symbol: cleanSym || 'N/A',
+    stockName: String(stockName || cleanSym || 'Unspecified Stock').trim(),
+    mcId: String(mcId || '').trim(),
+    action: normalizedAction,
+    quantity: qty,
+    placedPrice: mPrice, // Immutable reference market price entered/shown at placement
+    ordPrice, // Order price (Trigger Price if set, else placed Market Price)
+    marketPrice: mPrice, // Live updating CMP
+    previousClose: round2(previousClose),
+    dayChange: round2(dayChange),
+    dayChangePct: round2(dayChangePct),
+    triggerPrice: tPrice,
+    executionPrice: status === 'Successful' ? executionPrice : 0,
+    totalValue,
+    status, // 'Pending' | 'Successful'
+    triggerDirection,
+    createdAt: now,
+    executedAt: status === 'Successful' ? now : null,
+  };
+}
+
+/**
+ * Calculates live P&L diff & percentage against order price entered during Buy/Sell.
+ */
+export function calcOrderLiveMetrics(ord) {
+  const liveCmp = round2(ord?.marketPrice ?? ord?.placedPrice ?? ord?.entryPrice ?? 0);
+  const ordPrice = round2(
+    ord?.ordPrice ??
+      ((ord?.triggerPrice ?? 0) > 0
+        ? ord.triggerPrice
+        : ord?.placedPrice ?? ord?.entryPrice ?? 0)
+  );
+  const refBase = round2(
+    (ord?.placedPrice ?? 0) > 0 ? ord.placedPrice : ordPrice
+  );
+  const isSell = (ord?.action || ord?.side) === 'Sell' || ord?.side === 'SELL';
+
+  const comparePrice = ordPrice > 0 ? ordPrice : refBase;
+  let diff = 0;
+  let diffPct = 0;
+  if (liveCmp > 0 && comparePrice > 0) {
+    diff = isSell ? comparePrice - liveCmp : liveCmp - comparePrice;
+    diffPct = (diff / comparePrice) * 100;
+  }
+
+  return {
+    liveCmp,
+    ordPrice,
+    diff: round2(diff),
+    diffPct: round2(diffPct),
+    isProfit: diff >= 0,
+  };
+}
+
+/**
+ * Computes active Holdings from completed ('Successful') Buy and Sell orders
+ * sorted chronologically (oldest -> newest) so weighted average buy price and
+ * remaining net held shares are accurate.
+ */
+export function computeHoldingsFromOrders(orders = []) {
+  if (!Array.isArray(orders) || orders.length === 0) return [];
+
+  const chronological = [...orders].sort(
+    (a, b) => (a.createdAt || a.openedAt || 0) - (b.createdAt || b.openedAt || 0)
+  );
+
+  const map = new Map();
+
+  for (const ord of chronological) {
+    const isSuccess =
+      ord?.status === 'Successful' ||
+      ord?.outcome === 'GOAL_ACHIEVED_T1' ||
+      ord?.outcome === 'GOAL_ACHIEVED_T2' ||
+      ord?.outcome === 'MANUAL_PROFIT';
+    if (!isSuccess) continue;
+
+    const sym = String(ord.symbol || '').trim().toUpperCase();
+    if (!sym || sym === 'N/A') continue;
+
+    const qty = Math.max(0, Math.floor(Number(ord.quantity ?? ord.qty) || 0));
+    if (qty <= 0) continue;
+
+    const exch = ord.exchange === 'BSE' ? 'BSE' : 'NSE';
+    const key = `${sym}_${exch}`;
+    const action = (ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy')) === 'Sell' ? 'Sell' : 'Buy';
+    const px = round2(
+      (ord.executionPrice > 0 ? ord.executionPrice : null) ??
+        (ord.ordPrice > 0 ? ord.ordPrice : null) ??
+        (ord.marketPrice > 0 ? ord.marketPrice : null) ??
+        (ord.placedPrice > 0 ? ord.placedPrice : null) ??
+        (ord.entryPrice > 0 ? ord.entryPrice : null) ??
+        0
+    );
+    const buyOrderTotal =
+      ord.totalValue > 0 ? round2(ord.totalValue) : round2(qty * px);
+    const liveCmp = round2(ord.marketPrice ?? px);
+    const prevClose = round2(ord.previousClose ?? 0);
+    const ordDayChange = round2(ord.dayChange ?? 0);
+    const ordDayChangePct = round2(ord.dayChangePct ?? 0);
+    const txTime = Number(ord.executedAt || ord.createdAt || ord.openedAt || 0);
+
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        symbol: sym,
+        exchange: exch,
+        stockName: ord.stockName || sym,
+        qty: 0,
+        avgBuyPrice: 0,
+        totalInvested: 0,
+        livePrice: liveCmp,
+        previousClose: prevClose,
+        dayChange: ordDayChange,
+        dayChangePct: ordDayChangePct,
+        lastBuyAt: 0,
+      });
+    }
+
+    const pos = map.get(key);
+    if (liveCmp > 0) pos.livePrice = liveCmp;
+    if (prevClose > 0) pos.previousClose = prevClose;
+    if (ord.dayChange !== undefined && ord.dayChange !== null) {
+      pos.dayChange = ordDayChange;
+      pos.dayChangePct = ordDayChangePct;
+    }
+    if (ord.stockName && ord.stockName !== sym) pos.stockName = ord.stockName;
+
+    if (action === 'Buy') {
+      const nextInvested = pos.totalInvested + buyOrderTotal;
+      const nextQty = pos.qty + qty;
+      pos.qty = nextQty;
+      pos.totalInvested = round2(nextInvested);
+      pos.avgBuyPrice = nextQty > 0 ? round2(nextInvested / nextQty) : 0;
+      if (txTime > pos.lastBuyAt) pos.lastBuyAt = txTime;
+    } else {
+      const prevQty = pos.qty;
+      const soldQty = Math.min(prevQty, qty);
+      const nextQty = Math.max(0, prevQty - soldQty);
+      const soldCost = prevQty > 0 ? (pos.totalInvested * soldQty) / prevQty : 0;
+      pos.qty = nextQty;
+      pos.totalInvested = nextQty > 0 ? round2(Math.max(0, pos.totalInvested - soldCost)) : 0;
+      pos.avgBuyPrice = nextQty > 0 ? round2(pos.totalInvested / nextQty) : 0;
+    }
+  }
+
+  return Array.from(map.values())
+    .filter((h) => h.qty > 0)
+    .sort((a, b) => (b.lastBuyAt || 0) - (a.lastBuyAt || 0))
+    .map((h) => {
+      const currentVal = round2(h.qty * (h.livePrice || h.avgBuyPrice));
+      const pnl = round2(currentVal - h.totalInvested);
+      const pnlPct = h.totalInvested > 0 ? round2((pnl / h.totalInvested) * 100) : 0;
+      const prevClose = round2(h.previousClose || 0);
+      const hasPrevClose = prevClose > 0 && h.livePrice > 0;
+      const dayDiffPerShare = hasPrevClose
+        ? h.livePrice - prevClose
+        : round2(h.dayChange || 0);
+      const todayPnl = round2(h.qty * dayDiffPerShare);
+      const todayPnlPct = hasPrevClose
+        ? round2((dayDiffPerShare / prevClose) * 100)
+        : round2(h.dayChangePct || 0);
+      return {
+        ...h,
+        currentValue: currentVal,
+        pnl,
+        pnlPct,
+        isProfit: pnl >= 0,
+        todayPnl,
+        todayPnlPct,
+        isTodayProfit: todayPnl >= 0,
+      };
+    });
+}
+
+/**
+ * Fetches latest live CMP for all orders and promotes triggered Pending orders to 'Successful'.
+ */
+export async function syncPendingOrdersWithMarket(orders = [], fetchQuoteFn) {
+  if (!Array.isArray(orders) || orders.length === 0 || typeof fetchQuoteFn !== 'function') {
+    return { orders, updatedCount: 0, livePriceChanged: false };
+  }
+
+  let updatedCount = 0;
+  let livePriceChanged = false;
+
+  // Deduplicate live quote requests by symbol+exchange
+  const quoteCache = new Map();
+  const getLiveQuote = async (sym, exch, mcId = '') => {
+    const key = `${sym}_${exch}`;
+    if (quoteCache.has(key)) return quoteCache.get(key);
+    try {
+      const quote = await fetchQuoteFn(sym, exch, {
+        range: '1mo',
+        interval: '1d',
+        forceRefresh: true,
+        mcId,
+      });
+      const cmp = quote && !quote.error && quote.price > 0 ? round2(quote.price) : 0;
+      const previousClose =
+        quote && !quote.error && quote.previousClose > 0 ? round2(quote.previousClose) : 0;
+      const dayChange =
+        quote && !quote.error && Number.isFinite(Number(quote.change))
+          ? round2(quote.change)
+          : previousClose > 0 && cmp > 0
+          ? round2(cmp - previousClose)
+          : 0;
+      const dayChangePct =
+        quote && !quote.error && Number.isFinite(Number(quote.changePct))
+          ? round2(quote.changePct)
+          : previousClose > 0 && cmp > 0
+          ? round2(((cmp - previousClose) / previousClose) * 100)
+          : 0;
+      const info = { cmp, previousClose, dayChange, dayChangePct };
+      quoteCache.set(key, info);
+      return info;
+    } catch (_e) {
+      const info = { cmp: 0, previousClose: 0, dayChange: 0, dayChangePct: 0 };
+      quoteCache.set(key, info);
+      return info;
+    }
+  };
+
+  const nextOrders = await Promise.all(
+    orders.map(async (ord) => {
+      if (!ord.symbol || ord.symbol === 'N/A') {
+        return ord;
+      }
+
+      const {
+        cmp: liveCmp,
+        previousClose,
+        dayChange,
+        dayChangePct,
+      } = await getLiveQuote(ord.symbol, ord.exchange || 'NSE', ord.mcId || '');
+      if (liveCmp <= 0) return ord;
+
+      const nextPrevClose = previousClose > 0 ? previousClose : round2(ord.previousClose || 0);
+      if (
+        liveCmp !== ord.marketPrice ||
+        nextPrevClose !== round2(ord.previousClose || 0) ||
+        dayChange !== round2(ord.dayChange || 0)
+      ) {
+        livePriceChanged = true;
+      }
+
+      const canTrigger =
+        ord.status === 'Pending' &&
+        (ord.quantity || 0) > 0 &&
+        (ord.triggerPrice || 0) > 0;
+
+      if (canTrigger) {
+        const hit =
+          ord.triggerDirection === 'DOWN'
+            ? liveCmp <= ord.triggerPrice
+            : ord.triggerDirection === 'UP'
+            ? liveCmp >= ord.triggerPrice
+            : true;
+
+        if (hit) {
+          updatedCount += 1;
+          return {
+            ...ord,
+            status: 'Successful',
+            marketPrice: liveCmp,
+            previousClose: nextPrevClose,
+            dayChange,
+            dayChangePct,
+            executionPrice: liveCmp,
+            totalValue: round2(ord.quantity * liveCmp),
+            executedAt: Date.now(),
+          };
+        }
+      }
+
+      return {
+        ...ord,
+        marketPrice: liveCmp,
+        previousClose: nextPrevClose,
+        dayChange,
+        dayChangePct,
+      };
+    })
+  );
+
+  return { orders: nextOrders, updatedCount, livePriceChanged };
+}
