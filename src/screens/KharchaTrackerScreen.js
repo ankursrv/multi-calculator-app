@@ -3,15 +3,20 @@ import {
   StyleSheet,
   View,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   Modal,
   TouchableWithoutFeedback,
+  KeyboardAvoidingView,
+  Clipboard,
+  ToastAndroid,
   Share,
   Platform,
   Alert,
   AppState,
   LayoutAnimation,
   UIManager,
+  useWindowDimensions,
 } from 'react-native';
 import { Text, TextInput } from '../components/I18nText';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -129,6 +134,7 @@ function renderPaymentModeIcon(mode) {
 
 export default function KharchaTrackerScreen({ onBack }) {
   const { language, t } = useLanguage();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
   const { year: currentYear, month: currentMonth, day: currentDay } = useCurrentDate();
   const { expensesStorageKey, currentUser, isLoggedIn, userScope } = useAuth();
   // { "year-month": [{ id, name, cost, day }] }
@@ -181,10 +187,102 @@ export default function KharchaTrackerScreen({ onBack }) {
   const [settleModalOpen, setSettleModalOpen] = useState(false);
   const [settleTargetDay, setSettleTargetDay] = useState(null); // null = all pending in month, or day number
   const [settleTargetEntryId, setSettleTargetEntryId] = useState(null); // specific entry ID when settling/editing single item
+  const [settleAmountInput, setSettleAmountInput] = useState('');
+  const settleAmountInputRef = useRef(null);
   const [paymentMode, setPaymentMode] = useState('UPI'); // 'UPI' | 'Cash' | 'Bank'
   const [paymentNote, setPaymentNote] = useState('');
-  const [activeTooltipId, setActiveTooltipId] = useState(null); // entry ID whose note tooltip is currently visible
-  const toggleTooltip = (id) => setActiveTooltipId((prev) => (prev === id ? null : id));
+  const [activeTooltip, setActiveTooltip] = useState(null); // { id, text, anchor } when comment box is open
+  const [tooltipMetrics, setTooltipMetrics] = useState(null); // { id, width, height } when note exceeds max height
+  const [tooltipModalSize, setTooltipModalSize] = useState(null);
+  const tooltipRefs = useRef({});
+
+  const closeTooltip = () => {
+    setActiveTooltip(null);
+    setTooltipMetrics(null);
+  };
+
+  const handleCopyTooltip = () => {
+    if (!activeTooltip || !activeTooltip.text) return;
+    const text = activeTooltip.text;
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {
+          Clipboard.setString(text);
+        });
+      } else {
+        Clipboard.setString(text);
+      }
+      if (Platform.OS === 'android' && ToastAndroid && typeof ToastAndroid.show === 'function') {
+        ToastAndroid.show(
+          language === 'hi' ? 'कॉपी हो गया' : 'Copied',
+          ToastAndroid.SHORT,
+        );
+      }
+    } catch (_e) {
+      // ignore clipboard write errors
+    }
+  };
+
+  const openTooltip = (item, event) => {
+    if (!item || !item.paymentNote) return;
+    if (activeTooltip && activeTooltip.id === item.id) {
+      closeTooltip();
+      return;
+    }
+    setTooltipMetrics(null);
+    const pageX = event?.nativeEvent?.pageX;
+    const pageY = event?.nativeEvent?.pageY;
+    const node = tooltipRefs.current[item.id];
+
+    const setFallback = () => {
+      if (Number.isFinite(pageX) && Number.isFinite(pageY) && winWidth > 0 && winHeight > 0) {
+        setActiveTooltip({
+          id: item.id,
+          text: item.paymentNote,
+          anchor: {
+            x: Math.max(14, Math.min(pageX - 7, winWidth - 40)),
+            y: Math.max(20, Math.min(pageY - 7, winHeight - 100)),
+            width: 14,
+            height: 14,
+          },
+        });
+      } else {
+        setActiveTooltip({
+          id: item.id,
+          text: item.paymentNote,
+          anchor: null,
+        });
+      }
+    };
+
+    if (node && typeof node.measureInWindow === 'function') {
+      let settled = false;
+      const fallbackTimer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          setFallback();
+        }
+      }, 80);
+
+      node.measureInWindow((ix, iy, iw, ih) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(fallbackTimer);
+        const valid = Number.isFinite(ix) && Number.isFinite(iy) && (iw > 0 || ih > 0);
+        if (valid) {
+          setActiveTooltip({
+            id: item.id,
+            text: item.paymentNote,
+            anchor: { x: ix, y: iy, width: iw, height: ih },
+          });
+        } else {
+          setFallback();
+        }
+      });
+    } else {
+      setFallback();
+    }
+  };
 
   // Family sync — stays null when no family is linked, and the whole cloud
   // layer then stays out of the picture (pure local behaviour).
@@ -413,19 +511,7 @@ export default function KharchaTrackerScreen({ onBack }) {
     return entries.find((e) => e.id === settleTargetEntryId) || null;
   }, [entries, settleTargetEntryId]);
 
-  // For settle modal: amount and count of items being settled
-  const targetSettleAmount = useMemo(() => {
-    if (targetEntry) {
-      return Number(targetEntry.cost) || 0;
-    }
-    if (settleTargetDay !== null) {
-      return entries
-        .filter((e) => e.day === settleTargetDay && !e.paid)
-        .reduce((a, e) => a + (Number(e.cost) || 0), 0);
-    }
-    return pendingTotal;
-  }, [entries, settleTargetDay, targetEntry, pendingTotal]);
-
+  // For settle modal: count of items being settled
   const targetSettleCount = useMemo(() => {
     if (targetEntry) {
       return 1;
@@ -507,24 +593,41 @@ export default function KharchaTrackerScreen({ onBack }) {
     setSettleTargetEntryId(null);
     setPaymentMode('UPI');
     setPaymentNote('');
+    setSettleAmountInput(pendingTotal > 0 ? String(Number(pendingTotal.toFixed(2))) : '');
     setSettleModalOpen(true);
   };
 
   const openSettleModalForDay = (day) => {
+    const dayPending = entries
+      .filter((e) => e.day === day && !e.paid)
+      .reduce((a, e) => a + (Number(e.cost) || 0), 0);
     setSettleTargetDay(day);
     setSettleTargetEntryId(null);
     setPaymentMode('UPI');
     setPaymentNote('');
+    setSettleAmountInput(dayPending > 0 ? String(Number(dayPending.toFixed(2))) : '');
     setSettleModalOpen(true);
   };
 
   const openSettleModalForEntry = (entry) => {
+    const amt = Number(entry.cost) || 0;
     setSettleTargetEntryId(entry.id);
     setSettleTargetDay(null);
     setPaymentMode(entry.paymentMode || 'UPI');
     setPaymentNote(entry.paymentNote || '');
+    setSettleAmountInput(amt > 0 ? String(Number(amt.toFixed(2))) : '');
     setSettleModalOpen(true);
   };
+
+  const handleSettleAmountChange = (text) => {
+    const cleaned = text.replace(/[^0-9.]/g, '');
+    const parts = cleaned.split('.');
+    const normalized = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+    setSettleAmountInput(normalized);
+  };
+
+  const parsedSettleAmount = parseFloat(settleAmountInput);
+  const isSettleAmountValid = Number.isFinite(parsedSettleAmount) && parsedSettleAmount > 0;
 
   // Toggle single item paid status
   const handleToggleEntryPaid = (id) => {
@@ -582,25 +685,55 @@ export default function KharchaTrackerScreen({ onBack }) {
     setSettleTargetDay(null);
     setSettleTargetEntryId(null);
     setPaymentNote('');
+    setSettleAmountInput('');
   };
 
   const doSettle = () => {
+    if (!isSettleAmountValid) return;
     const now = Date.now();
+    const editedAmount = Math.round(parsedSettleAmount * 100) / 100;
+
     setData((prev) => {
       const list = prev[monthKey] || [];
+      const isTarget = (e) => {
+        if (settleTargetEntryId !== null) return e.id === settleTargetEntryId;
+        if (settleTargetDay !== null) return e.day === settleTargetDay && !e.paid;
+        return !e.paid;
+      };
+
+      const targets = list.filter(isTarget);
+      const originalTotal = targets.reduce((a, e) => a + (Number(e.cost) || 0), 0);
+      const amountChanged = targets.length > 0 && Math.abs(editedAmount - originalTotal) > 0.001;
+
+      const updatedCosts = new Map();
+      if (amountChanged) {
+        if (targets.length === 1) {
+          updatedCosts.set(targets[0].id, editedAmount);
+        } else if (originalTotal > 0) {
+          let allocated = 0;
+          targets.forEach((item, idx) => {
+            if (idx === targets.length - 1) {
+              updatedCosts.set(
+                item.id,
+                Math.max(0, Math.round((editedAmount - allocated) * 100) / 100),
+              );
+            } else {
+              const share =
+                Math.round(((Number(item.cost) || 0) / originalTotal) * editedAmount * 100) / 100;
+              allocated += share;
+              updatedCosts.set(item.id, share);
+            }
+          });
+        }
+      }
+
       return {
         ...prev,
         [monthKey]: list.map((e) => {
-          if (settleTargetEntryId !== null) {
-            if (e.id !== settleTargetEntryId) return e;
-          } else if (settleTargetDay !== null) {
-            if (e.day !== settleTargetDay) return e;
-            if (e.paid) return e;
-          } else {
-            if (e.paid) return e;
-          }
+          if (!isTarget(e)) return e;
           return {
             ...e,
+            cost: updatedCosts.has(e.id) ? updatedCosts.get(e.id) : e.cost,
             paid: true,
             paidAt: e.paidAt || now,
             paymentMode,
@@ -732,6 +865,34 @@ export default function KharchaTrackerScreen({ onBack }) {
     cloudMeta && e.addedBy && e.addedBy !== cloudMeta.deviceName ? (
       <Text style={styles.itemByline}> · {e.addedBy}</Text>
     ) : null;
+
+  const renderNoteIcon = (item) => {
+    if (!item.paymentNote) return null;
+    const isOpen = activeTooltip && activeTooltip.id === item.id;
+    return (
+      <View
+        ref={(el) => {
+          if (el) tooltipRefs.current[item.id] = el;
+          else delete tooltipRefs.current[item.id];
+        }}
+        collapsable={false}
+        style={styles.noteAnchorWrap}
+      >
+        <TouchableOpacity
+          onPress={(ev) => openTooltip(item, ev)}
+          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={isOpen ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+            size={11}
+            color="#FBBF24"
+            style={styles.noteIndicatorIcon}
+          />
+        </TouchableOpacity>
+      </View>
+    );
+  };
 
   const dayPillLabel =
     isCurrentMonth && selDay === currentDay
@@ -1159,7 +1320,10 @@ export default function KharchaTrackerScreen({ onBack }) {
 
                     {g.items.length === 1 ? (
                       // Single item on this day → flat row with check button & paid badge
-                      <View key={`day-${g.day}`} style={[styles.entryRow, g.items[0].paid && styles.entryRowPaid]}>
+                      <View
+                        key={`day-${g.day}`}
+                        style={[styles.entryRow, g.items[0].paid && styles.entryRowPaid]}
+                      >
                         <TouchableOpacity
                           style={[
                             styles.paidToggleCircle,
@@ -1201,49 +1365,16 @@ export default function KharchaTrackerScreen({ onBack }) {
                                   <Text style={styles.paidBadgeInlineText}>Paid</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
-                                  onPress={() =>
+                                  onPress={(ev) =>
                                     g.items[0].paymentNote
-                                      ? toggleTooltip(g.items[0].id)
+                                      ? openTooltip(g.items[0], ev)
                                       : openSettleModalForEntry(g.items[0])
                                   }
                                   activeOpacity={0.7}
                                 >
                                   {renderPaymentModeIcon(g.items[0].paymentMode || 'UPI')}
                                 </TouchableOpacity>
-                                {g.items[0].paymentNote ? (
-                                  <View style={styles.noteAnchorWrap}>
-                                    <TouchableOpacity
-                                      onPress={() => toggleTooltip(g.items[0].id)}
-                                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                                      activeOpacity={0.7}
-                                    >
-                                      <Ionicons
-                                        name={
-                                          activeTooltipId === g.items[0].id
-                                            ? 'chatbubble-ellipses'
-                                            : 'chatbubble-ellipses-outline'
-                                        }
-                                        size={11}
-                                        color="#FBBF24"
-                                        style={styles.noteIndicatorIcon}
-                                      />
-                                    </TouchableOpacity>
-                                    {activeTooltipId === g.items[0].id ? (
-                                      <TouchableOpacity
-                                        activeOpacity={0.9}
-                                        onPress={() => setActiveTooltipId(null)}
-                                        style={styles.noteTooltipWrap}
-                                      >
-                                        <View style={styles.noteTooltipArrow} />
-                                        <View style={styles.noteTooltipBubble}>
-                                          <Text style={styles.noteTooltipText} numberOfLines={4} ellipsizeMode="tail">
-                                            {g.items[0].paymentNote}
-                                          </Text>
-                                        </View>
-                                      </TouchableOpacity>
-                                    ) : null}
-                                  </View>
-                                ) : null}
+                                {renderNoteIcon(g.items[0])}
                               </View>
                             </View>
                           ) : (
@@ -1265,7 +1396,10 @@ export default function KharchaTrackerScreen({ onBack }) {
                       </View>
                     ) : (
                       // Multiple items on this day → grouped card with day total & settlement actions
-                      <View key={`day-${g.day}`} style={[styles.dayGroup, g.isAllPaid && styles.dayGroupPaid]}>
+                      <View
+                        key={`day-${g.day}`}
+                        style={[styles.dayGroup, g.isAllPaid && styles.dayGroupPaid]}
+                      >
                         <View style={styles.dayHead}>
                           <View style={[styles.dateBadge, g.isAllPaid && styles.dateBadgePaid]}>
                             <Text style={[styles.dateBadgeDay, g.isAllPaid && styles.dateBadgeDayPaid]}>
@@ -1367,49 +1501,16 @@ export default function KharchaTrackerScreen({ onBack }) {
                                       <Text style={styles.itemPaidMeta}>Paid</Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity
-                                      onPress={() =>
+                                      onPress={(ev) =>
                                         e.paymentNote
-                                          ? toggleTooltip(e.id)
+                                          ? openTooltip(e, ev)
                                           : openSettleModalForEntry(e)
                                       }
                                       activeOpacity={0.7}
                                     >
                                       {renderPaymentModeIcon(e.paymentMode || 'UPI')}
                                     </TouchableOpacity>
-                                    {e.paymentNote ? (
-                                      <View style={styles.noteAnchorWrap}>
-                                        <TouchableOpacity
-                                          onPress={() => toggleTooltip(e.id)}
-                                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                                          activeOpacity={0.7}
-                                        >
-                                          <Ionicons
-                                            name={
-                                              activeTooltipId === e.id
-                                                ? 'chatbubble-ellipses'
-                                                : 'chatbubble-ellipses-outline'
-                                            }
-                                            size={11}
-                                            color="#FBBF24"
-                                            style={styles.noteIndicatorIcon}
-                                          />
-                                        </TouchableOpacity>
-                                        {activeTooltipId === e.id ? (
-                                          <TouchableOpacity
-                                            activeOpacity={0.9}
-                                            onPress={() => setActiveTooltipId(null)}
-                                            style={styles.noteTooltipWrap}
-                                          >
-                                            <View style={styles.noteTooltipArrow} />
-                                            <View style={styles.noteTooltipBubble}>
-                                              <Text style={styles.noteTooltipText} numberOfLines={4} ellipsizeMode="tail">
-                                                {e.paymentNote}
-                                              </Text>
-                                            </View>
-                                          </TouchableOpacity>
-                                        ) : null}
-                                      </View>
-                                    ) : null}
+                                    {renderNoteIcon(e)}
                                   </View>
                                 </View>
                               )}
@@ -1874,120 +1975,273 @@ export default function KharchaTrackerScreen({ onBack }) {
         </TouchableWithoutFeedback>
       </Modal>
 
+      {/* Payment Note Tooltip Modal (exact inline bubble UI, full Android touch/scroll support) */}
+      <Modal
+        visible={activeTooltip !== null}
+        transparent
+        animationType="none"
+        onRequestClose={closeTooltip}
+      >
+        {(() => {
+          const anchor = activeTooltip && activeTooltip.anchor;
+          const rootW = tooltipModalSize ? tooltipModalSize.width : winWidth;
+          const rootH = tooltipModalSize ? tooltipModalSize.height : winHeight;
+          const isMeasured = !!(
+            activeTooltip &&
+            tooltipMetrics &&
+            tooltipMetrics.id === activeTooltip.id
+          );
+          const isLong = isMeasured && tooltipMetrics.height > 90;
+
+          let wrapPos;
+          let arrowMarginTop = 4;
+          let bubbleMaxW = 200;
+
+          if (anchor) {
+            const iconCenterY = anchor.y + anchor.height / 2;
+            const rightAvail = rootW - (anchor.x + anchor.width + 5) - 10;
+            bubbleMaxW = Math.min(200, Math.max(120, rightAvail));
+            const bubbleHeight = isLong ? 99 : isMeasured ? tooltipMetrics.height + 9 : 99;
+            const bottomNavReserve = Platform.OS === 'android' ? 92 : 76;
+            const maxBottom = Math.max(120, rootH - bottomNavReserve);
+            const bubbleTop = Math.max(10, Math.min(anchor.y - 5, maxBottom - bubbleHeight));
+            arrowMarginTop = Math.max(
+              4,
+              Math.min(iconCenterY - bubbleTop - 4, Math.max(4, bubbleHeight - 12)),
+            );
+            wrapPos = {
+              top: bubbleTop,
+              left: anchor.x + anchor.width + 5,
+            };
+          } else {
+            wrapPos = {
+              top: Math.max(80, rootH * 0.35),
+              left: Math.max(14, (rootW - 200) / 2),
+            };
+          }
+
+          return (
+            <TouchableWithoutFeedback onPress={closeTooltip}>
+              <View
+                style={styles.tooltipModalRoot}
+                onLayout={(ev) => {
+                  const { width, height } = ev.nativeEvent.layout;
+                  if (
+                    width > 0 &&
+                    height > 0 &&
+                    (!tooltipModalSize ||
+                      tooltipModalSize.width !== width ||
+                      tooltipModalSize.height !== height)
+                  ) {
+                    setTooltipModalSize({ width, height });
+                  }
+                }}
+              >
+                <TouchableWithoutFeedback>
+                  <View
+                    style={[
+                      styles.noteTooltipModalWrap,
+                      wrapPos,
+                      !isMeasured && styles.tooltipHiddenMeasure,
+                    ]}
+                  >
+                    <View style={[styles.noteTooltipArrow, { marginTop: arrowMarginTop }]} />
+                    <View style={[styles.noteTooltipBubble, { maxWidth: bubbleMaxW }]}>
+                      {isLong ? (
+                        <ScrollView
+                          style={[
+                            styles.noteTooltipScroll,
+                            { width: tooltipMetrics.width, height: 90 },
+                          ]}
+                          nestedScrollEnabled={true}
+                          showsVerticalScrollIndicator={true}
+                          persistentScrollbar={true}
+                          bounces={false}
+                        >
+                          <Pressable
+                            onPress={closeTooltip}
+                            onLongPress={handleCopyTooltip}
+                            delayLongPress={300}
+                          >
+                            <Text style={styles.noteTooltipText}>
+                              {activeTooltip ? activeTooltip.text : ''}
+                            </Text>
+                          </Pressable>
+                        </ScrollView>
+                      ) : (
+                        <Pressable
+                          onPress={closeTooltip}
+                          onLongPress={handleCopyTooltip}
+                          delayLongPress={300}
+                        >
+                          <Text
+                            style={styles.noteTooltipText}
+                            onLayout={(ev) => {
+                              if (!activeTooltip) return;
+                              const { width, height } = ev.nativeEvent.layout;
+                              if (
+                                width > 0 &&
+                                height > 0 &&
+                                (!tooltipMetrics || tooltipMetrics.id !== activeTooltip.id)
+                              ) {
+                                setTooltipMetrics({
+                                  id: activeTooltip.id,
+                                  width: Math.ceil(width),
+                                  height: Math.ceil(height),
+                                });
+                              }
+                            }}
+                          >
+                            {activeTooltip ? activeTooltip.text : ''}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                </TouchableWithoutFeedback>
+              </View>
+            </TouchableWithoutFeedback>
+          );
+        })()}
+      </Modal>
+
       {/* Settle Balance Modal */}
       <Modal
         visible={settleModalOpen}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={closeSettleModal}
       >
-        <TouchableWithoutFeedback onPress={closeSettleModal}>
-          <View style={styles.modalBackdrop}>
-            <TouchableWithoutFeedback>
-              <View style={styles.settlePanel}>
-                <View style={styles.settleIconWrap}>
-                  <Ionicons name="shield-checkmark" size={28} color="#34D399" />
-                </View>
-
-                <Text style={styles.settleTitle}>हिसाब चुकता करें</Text>
-                <Text style={styles.settleSubTitle}>
-                  {targetEntry
-                    ? language === 'hi'
-                      ? `"${targetEntry.name}" का भुगतान दर्ज करें`
-                      : `Record payment for "${targetEntry.name}"`
-                    : settleTargetDay !== null
-                      ? language === 'hi'
-                        ? `${settleTargetDay} ${MONTHS_EN[selMonth - 1]} का बकाया भुगतान दर्ज करें`
-                        : `Record pending payment for ${settleTargetDay} ${MONTHS_EN[selMonth - 1]}`
-                      : language === 'hi'
-                        ? `${MONTHS_HI[selMonth - 1]} ${selYear} का कुल बकाया भुगतान दर्ज करें`
-                        : `Record total pending payment for ${MONTHS_EN[selMonth - 1]} ${selYear}`}
-                </Text>
-
-                <View style={styles.settleAmountBox}>
-                  <Text style={styles.settleAmountLabel}>
-                    {targetEntry ? 'भुगतान राशि (Amount)' : 'कुल बकाया राशि (Total Due)'}
-                  </Text>
-                  <Text style={styles.settleAmountValue}>
-                    {fmt(targetSettleAmount)}
-                  </Text>
-                  <Text style={styles.settleCountBadge}>
-                    {language === 'hi'
-                      ? `${targetSettleCount} ${targetSettleCount === 1 ? 'Item' : 'Items'} चुकता होंगे`
-                      : `${targetSettleCount} ${targetSettleCount === 1 ? 'item' : 'items'} will be settled`}
-                  </Text>
-                </View>
-
-                {/* Payment Mode Selector */}
-                <Text style={styles.settleSectionLabel}>भुगतान का माध्यम (Payment Mode):</Text>
-                <View style={styles.settleModesRow}>
-                  {[
-                    { key: 'UPI', label: 'UPI / GPay', type: 'gpay' },
-                    { key: 'Cash', label: 'नकद (Cash)', type: 'emoji', emoji: '💵' },
-                    { key: 'Bank', label: 'बैंक (Bank)', type: 'mci', icon: 'bank', size: 13, color: '#38BDF8' },
-                  ].map((m) => {
-                    const isActive = paymentMode === m.key;
-                    const iconColor = isActive ? '#022C22' : (m.color || '#34D399');
-                    return (
-                      <TouchableOpacity
-                        key={m.key}
-                        style={[
-                          styles.settleModePill,
-                          isActive && styles.settleModePillActive,
-                        ]}
-                        onPress={() => setPaymentMode(m.key)}
-                        activeOpacity={0.8}
-                      >
-                        {m.type === 'gpay' ? (
-                          <GPayLogo size={14} />
-                        ) : m.type === 'emoji' ? (
-                          <Text style={styles.settleModeEmoji}>{m.emoji}</Text>
-                        ) : (
-                          <MaterialCommunityIcons name={m.icon} size={m.size} color={iconColor} />
-                        )}
-                        <Text
-                          style={[
-                            styles.settleModePillText,
-                            isActive && styles.settleModePillTextActive,
-                          ]}
-                        >
-                          {m.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                {/* Optional note */}
-                <TextInput
-                  style={styles.settleNoteInput}
-                  value={paymentNote}
-                  onChangeText={setPaymentNote}
-                  placeholder="नोट (वैकल्पिक, उदा: Bhaiya ko cash diye)..."
-                  placeholderTextColor={Colors.textDim}
-                />
-
-                <View style={styles.confirmBtnRow}>
-                  <TouchableOpacity
-                    style={styles.confirmCancelBtn}
-                    onPress={closeSettleModal}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.confirmCancelText}>रुको ✋</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.settleConfirmBtn}
-                    onPress={doSettle}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="checkmark" size={17} color="#022C22" />
-                    <Text style={styles.settleConfirmBtnText}>भुगतान दर्ज करें</Text>
-                  </TouchableOpacity>
-                </View>
+        <KeyboardAvoidingView
+          behavior="padding"
+          style={styles.settleModalKav}
+        >
+          <ScrollView
+            contentContainerStyle={styles.settleModalScrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+          >
+            <Pressable style={StyleSheet.absoluteFill} onPress={closeSettleModal} />
+            <View style={styles.settlePanel}>
+              <View style={styles.settleIconWrap}>
+                <Ionicons name="shield-checkmark" size={28} color="#34D399" />
               </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
+
+              <Text style={styles.settleTitle}>हिसाब चुकता करें</Text>
+              <Text style={styles.settleSubTitle}>
+                {targetEntry
+                  ? language === 'hi'
+                    ? `"${targetEntry.name}" का भुगतान दर्ज करें`
+                    : `Record payment for "${targetEntry.name}"`
+                  : settleTargetDay !== null
+                    ? language === 'hi'
+                      ? `${settleTargetDay} ${MONTHS_EN[selMonth - 1]} का बकाया भुगतान दर्ज करें`
+                      : `Record pending payment for ${settleTargetDay} ${MONTHS_EN[selMonth - 1]}`
+                    : language === 'hi'
+                      ? `${MONTHS_HI[selMonth - 1]} ${selYear} का कुल बकाया भुगतान दर्ज करें`
+                      : `Record total pending payment for ${MONTHS_EN[selMonth - 1]} ${selYear}`}
+              </Text>
+
+              <Pressable
+                style={styles.settleAmountBox}
+                onPress={() => settleAmountInputRef.current && settleAmountInputRef.current.focus()}
+              >
+                <Text style={styles.settleAmountLabel}>
+                  {targetEntry ? 'भुगतान राशि (Amount)' : 'कुल बकाया राशि (Total Due)'}
+                </Text>
+                <View style={styles.settleAmountInputRow}>
+                  <Text style={styles.settleAmountCurrency}>₹</Text>
+                  <TextInput
+                    ref={settleAmountInputRef}
+                    style={styles.settleAmountInput}
+                    value={settleAmountInput}
+                    onChangeText={handleSettleAmountChange}
+                    keyboardType="decimal-pad"
+                    placeholder="0"
+                    placeholderTextColor="rgba(52, 211, 153, 0.4)"
+                  />
+                </View>
+                <Text style={styles.settleCountBadge}>
+                  {language === 'hi'
+                    ? `${targetSettleCount} ${targetSettleCount === 1 ? 'Item' : 'Items'} चुकता होंगे`
+                    : `${targetSettleCount} ${targetSettleCount === 1 ? 'item' : 'items'} will be settled`}
+                </Text>
+              </Pressable>
+
+              {/* Payment Mode Selector */}
+              <Text style={styles.settleSectionLabel}>भुगतान का माध्यम (Payment Mode):</Text>
+              <View style={styles.settleModesRow}>
+                {[
+                  { key: 'UPI', label: 'UPI / GPay', type: 'gpay' },
+                  { key: 'Cash', label: 'नकद (Cash)', type: 'emoji', emoji: '💵' },
+                  { key: 'Bank', label: 'बैंक (Bank)', type: 'mci', icon: 'bank', size: 13, color: '#38BDF8' },
+                ].map((m) => {
+                  const isActive = paymentMode === m.key;
+                  const iconColor = isActive ? '#022C22' : (m.color || '#34D399');
+                  return (
+                    <TouchableOpacity
+                      key={m.key}
+                      style={[
+                        styles.settleModePill,
+                        isActive && styles.settleModePillActive,
+                      ]}
+                      onPress={() => setPaymentMode(m.key)}
+                      activeOpacity={0.8}
+                    >
+                      {m.type === 'gpay' ? (
+                        <GPayLogo size={14} />
+                      ) : m.type === 'emoji' ? (
+                        <Text style={styles.settleModeEmoji}>{m.emoji}</Text>
+                      ) : (
+                        <MaterialCommunityIcons name={m.icon} size={m.size} color={iconColor} />
+                      )}
+                      <Text
+                        style={[
+                          styles.settleModePillText,
+                          isActive && styles.settleModePillTextActive,
+                        ]}
+                      >
+                        {m.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Optional note — multiline enables Enter/Newline key on mobile keyboards */}
+              <TextInput
+                style={styles.settleNoteInput}
+                value={paymentNote}
+                onChangeText={setPaymentNote}
+                placeholder="नोट (वैकल्पिक, उदा: Bhaiya ko cash diye)..."
+                placeholderTextColor={Colors.textDim}
+                multiline={true}
+                textAlignVertical="top"
+              />
+
+              <View style={styles.confirmBtnRow}>
+                <TouchableOpacity
+                  style={styles.confirmCancelBtn}
+                  onPress={closeSettleModal}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.confirmCancelText}>रुको ✋</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.settleConfirmBtn, !isSettleAmountValid && styles.settleConfirmBtnDisabled]}
+                  onPress={doSettle}
+                  disabled={!isSettleAmountValid}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="checkmark" size={17} color="#022C22" />
+                  <Text style={styles.settleConfirmBtnText}>भुगतान दर्ज करें</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Backup restore confirmation popup */}
@@ -3254,15 +3508,19 @@ const styles = StyleSheet.create({
   noteIndicatorIcon: {
     marginLeft: 3,
   },
-  noteTooltipWrap: {
+  tooltipModalRoot: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.01)',
+  },
+  noteTooltipModalWrap: {
     position: 'absolute',
-    left: '100%',
-    top: -5,
-    marginLeft: 5,
     flexDirection: 'row',
     alignItems: 'flex-start',
     zIndex: 9999,
-    elevation: 10,
+    elevation: 16,
+  },
+  tooltipHiddenMeasure: {
+    opacity: 0,
   },
   noteTooltipArrow: {
     width: 0,
@@ -3287,7 +3545,9 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.45,
     shadowRadius: 5,
-    elevation: 10,
+  },
+  noteTooltipScroll: {
+    flexGrow: 0,
   },
   noteTooltipText: {
     fontSize: 11.5,
@@ -3331,6 +3591,16 @@ const styles = StyleSheet.create({
   },
 
   // ── Settle Balance Modal Styles ──
+  settleModalKav: {
+    flex: 1,
+    backgroundColor: 'rgba(3, 7, 18, 0.75)',
+  },
+  settleModalScrollContent: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
   settlePanel: {
     width: 320,
     backgroundColor: Colors.bgSecondary,
@@ -3380,10 +3650,29 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     marginBottom: 2,
   },
-  settleAmountValue: {
+  settleAmountInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 100,
+  },
+  settleAmountCurrency: {
     fontSize: 24,
     fontWeight: '900',
     color: '#34D399',
+    marginRight: 0,
+  },
+  settleAmountInput: {
+    fontSize: 24,
+    fontWeight: '900',
+    color: '#34D399',
+    minWidth: 18,
+    maxWidth: 180,
+    minHeight: 40,
+    textAlign: 'left',
+    paddingVertical: 2,
+    paddingHorizontal: 0,
+    outlineStyle: 'none',
   },
   settleCountBadge: {
     fontSize: 10.5,
@@ -3437,10 +3726,14 @@ const styles = StyleSheet.create({
     borderColor: Colors.inputBorder,
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
+    minHeight: 44,
+    maxHeight: 105,
     fontSize: 12,
+    lineHeight: 17,
     color: Colors.text,
     marginBottom: 16,
+    outlineStyle: 'none',
   },
   settleConfirmBtn: {
     flex: 1.3,
@@ -3451,6 +3744,9 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: 12,
     backgroundColor: '#34D399',
+  },
+  settleConfirmBtnDisabled: {
+    opacity: 0.45,
   },
   settleConfirmBtnText: {
     fontSize: 13,
