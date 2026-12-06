@@ -16,6 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import DrawerSlideModal from './DrawerSlideModal';
 import PlaceOrderButton from './PlaceOrderButton';
 import TradingBottomNav from './TradingBottomNav';
+import DeleteOrderConfirmModal from './DeleteOrderConfirmModal';
 import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
 import {
   calcOrderLiveMetrics,
@@ -84,25 +85,33 @@ export default function OrderReportModal({
   const [orders, setOrders] = useState([]);
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [syncing, setSyncing] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
 
   const closeDetailsToReport = useCallback(() => {
+    setDeleteConfirmOpen(false);
     setSelectedOrderId(null);
   }, []);
 
-  if (!visible && selectedOrderId !== null) {
-    setSelectedOrderId(null);
+  if (!visible && (selectedOrderId !== null || deleteConfirmOpen)) {
+    if (deleteConfirmOpen) setDeleteConfirmOpen(false);
+    if (selectedOrderId !== null) setSelectedOrderId(null);
   }
 
   useEffect(() => {
     if (!onDetailsBackRef) return undefined;
-    onDetailsBackRef.current =
-      visible && selectedOrder ? closeDetailsToReport : null;
+    if (visible && selectedOrder) {
+      onDetailsBackRef.current = deleteConfirmOpen
+        ? () => setDeleteConfirmOpen(false)
+        : closeDetailsToReport;
+    } else {
+      onDetailsBackRef.current = null;
+    }
     return () => {
       onDetailsBackRef.current = null;
     };
-  }, [onDetailsBackRef, visible, selectedOrder, closeDetailsToReport]);
+  }, [onDetailsBackRef, visible, selectedOrder, deleteConfirmOpen, closeDetailsToReport]);
 
   const refreshLivePrices = useCallback(
     async (baseList = null) => {
@@ -184,6 +193,7 @@ export default function OrderReportModal({
     async (orderId) => {
       const next = await deleteOrderReportEntry(userScope, orderId);
       setOrders(next);
+      setDeleteConfirmOpen(false);
       setSelectedOrderId(null);
     },
     [userScope]
@@ -376,7 +386,7 @@ export default function OrderReportModal({
       <DrawerSlideModal
         visible={visible && !!selectedOrder}
         onClose={closeDetailsToReport}
-        disableBackHandler={disableBackHandler}
+        disableBackHandler={disableBackHandler || deleteConfirmOpen}
         layerIndex={Math.max(layerIndex, 1) + 1}
       >
         <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -499,7 +509,7 @@ export default function OrderReportModal({
             <View style={[styles.detailActionBar, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
               <TouchableOpacity
                 style={styles.detailDeleteBtn}
-                onPress={() => handleDeleteOrder(selectedOrder.id)}
+                onPress={() => setDeleteConfirmOpen(true)}
                 activeOpacity={0.82}
               >
                 <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
@@ -516,6 +526,18 @@ export default function OrderReportModal({
           )}
         </View>
       </DrawerSlideModal>
+
+      <DeleteOrderConfirmModal
+        visible={visible && !!selectedOrder && deleteConfirmOpen}
+        order={selectedOrder}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirmDelete={() => {
+          if (selectedOrder?.id) {
+            return handleDeleteOrder(selectedOrder.id);
+          }
+          return undefined;
+        }}
+      />
     </>
   );
 }

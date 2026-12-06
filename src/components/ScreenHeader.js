@@ -47,6 +47,15 @@ const THEMES = {
     sparkleColor: '#FB923C',
     sideIconColor: '#FDBA74',
   },
+  // Violet ledger (Smart Khata)
+  violet: {
+    barGradient: ['#0B1220', '#17132E', '#2A1854'],
+    logoGradient: ['#A78BFA', '#7C3AED'],
+    titleGradient: ['#DDD6FE', '#A78BFA', '#7C3AED'],
+    subtitleColor: '#C4B5FD',
+    sparkleColor: '#A78BFA',
+    sideIconColor: '#A78BFA',
+  },
 };
 
 export default function ScreenHeader({

@@ -146,8 +146,8 @@ export default function HomeScreen({ onSelectScreen }) {
               <View style={styles.popularCardBody}>
                 <Text style={styles.popularCardTitle}>Kirana Calculator</Text>
 
-                <Text style={styles.popularCardDescHindi}>
-                  भाव से बचत या वजन से रुपये की लागत निकालें
+                <Text style={styles.popularCardDescHindi} numberOfLines={1}>
+                  Calculate savings by rate or cost by weight
                 </Text>
                 <Text style={styles.popularCardDescEng} numberOfLines={1}>
                   Weight (kg/gm) to Price & Rate Variation Solver
@@ -190,8 +190,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.trackerCardBody}>
                 <Text style={styles.trackerCardTitle}>Daily Expenses</Text>
-                <Text style={styles.trackerCardDescHindi}>
-                  महीने-दर-महीने खर्चा का हिसाब - हर सामान, हर कीमत
+                <Text style={styles.trackerCardDescHindi} numberOfLines={1}>
+                  Track day-by-day expenses — every item & price
                 </Text>
                 <Text style={styles.trackerCardDescEng} numberOfLines={1}>
                   Monthly & yearly expense register
@@ -233,8 +233,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.fdCardBody}>
                 <Text style={styles.fdCardTitle}>FD Calculator</Text>
-                <Text style={styles.fdCardDescHindi}>
-                  fixed deposit पर ब्याज और मैच्योरिटी राशि का हिसाब
+                <Text style={styles.fdCardDescHindi} numberOfLines={1}>
+                  Calculate interest and maturity amount on FD
                 </Text>
                 <Text style={styles.fdCardDescEng} numberOfLines={1}>
                   Fixed Deposit maturity &amp; interest planner · Banking
@@ -276,8 +276,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.khataCardBody}>
                 <Text style={styles.khataCardTitle}>Smart Khata</Text>
-                <Text style={styles.khataCardDescHindi}>
-                  बिल का हिसाब और दोस्तों में बराबर बाँटें
+                <Text style={styles.khataCardDescHindi} numberOfLines={1}>
+                  Manage item bills & split equally with friends
                 </Text>
                 <Text style={styles.khataCardDescEng} numberOfLines={1}>
                   Bill split &amp; share summary · WhatsApp ready
@@ -319,8 +319,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.goldCardBody}>
                 <Text style={styles.goldCardTitle}>Live Gold-Silver Rates</Text>
-                <Text style={styles.goldCardDescHindi}>
-                  सोना-चांदी का लाइव भाव — हर शहर का दाम प्रति ग्राम
+                <Text style={styles.goldCardDescHindi} numberOfLines={1}>
+                  Live gold & silver prices per gram by city
                 </Text>
                 <Text style={styles.goldCardDescEng} numberOfLines={1}>
                   Live gold &amp; silver rates · Kanpur, Delhi, Mumbai
@@ -412,7 +412,7 @@ export default function HomeScreen({ onSelectScreen }) {
               <View style={styles.stockCardBody}>
                 <Text style={styles.stockCardTitle}>Stock Market</Text>
                 <Text style={styles.stockCardDescHindi} numberOfLines={1}>
-                  NSE &amp; BSE AI स्टॉक विश्लेषण · BUY/SELL/WAIT सिग्नल
+                  NSE &amp; BSE AI Stock Analysis · BUY/SELL/WAIT Signals
                 </Text>
                 <Text style={styles.stockCardDescEng} numberOfLines={1}>
                   NIFTY, SENSEX, Scanner, Target/SL &amp; Position Sizing

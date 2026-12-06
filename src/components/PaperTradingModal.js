@@ -47,7 +47,7 @@ export default function PaperTradingModal({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [searchingStocks, setSearchingStocks] = useState(false);
 
-  // Order Form Fields (none mandatory)
+  // Order Form Fields (Stock, Action, Quantity, Price mandatory; Trigger Price optional)
   const [action, setAction] = useState('Buy'); // default 'Buy'
   const [actionDropdownOpen, setActionDropdownOpen] = useState(false);
   const [quantity, setQuantity] = useState('');
@@ -55,6 +55,7 @@ export default function PaperTradingModal({
   const [loadingPrice, setLoadingPrice] = useState(false);
   const [triggerPrice, setTriggerPrice] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
+  const [formError, setFormError] = useState('');
   const [appliedDraftNonce, setAppliedDraftNonce] = useState(0);
 
   // Apply pre-filled Sell draft when opened from Holdings (React render-phase prop sync)
@@ -77,6 +78,7 @@ export default function PaperTradingModal({
     setQuantity(initialDraft.quantity ? String(initialDraft.quantity) : '');
     setMarketPrice(initialDraft.marketPrice ? String(initialDraft.marketPrice) : '');
     setTriggerPrice('');
+    setFormError('');
     setShowSuggestions(false);
     setStockSuggestions([]);
   }
@@ -124,6 +126,7 @@ export default function PaperTradingModal({
     setLoadingPrice(false);
     if (quote && !quote.error && quote.price > 0) {
       setMarketPrice(String(quote.price));
+      setFormError('');
     }
   }, []);
 
@@ -131,6 +134,7 @@ export default function PaperTradingModal({
     (item) => {
       setSelectedStock(item);
       setStockQuery(item.symbol);
+      setFormError('');
       setShowSuggestions(false);
       setStockSuggestions([]);
       loadStockMarketPrice(item);
@@ -148,16 +152,55 @@ export default function PaperTradingModal({
     setQuantity('');
     setMarketPrice('');
     setTriggerPrice('');
+    setFormError('');
   }, []);
 
   const handlePlaceOrder = useCallback(async () => {
+    const rawSym = selectedStock?.symbol || stockQuery.trim().toUpperCase();
+    const cleanSym = String(rawSym || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9&-]/g, '');
+
+    if (!cleanSym) {
+      setFormError('Please select or enter a Stock name / symbol.');
+      return;
+    }
+
+    if (action !== 'Buy' && action !== 'Sell') {
+      setFormError('Please choose Buy or Sell action.');
+      return;
+    }
+
+    const parsedQty = Math.floor(Number(quantity));
+    if (!quantity.trim() || !Number.isFinite(parsedQty) || parsedQty <= 0) {
+      setFormError('Please enter a valid Quantity (minimum 1).');
+      return;
+    }
+
+    const parsedPrice = Number(marketPrice);
+    if (!marketPrice.trim() || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      setFormError('Please enter a valid Price greater than 0.');
+      return;
+    }
+
+    const trimmedTrigger = triggerPrice.trim();
+    if (trimmedTrigger.length > 0) {
+      const parsedTrigger = Number(trimmedTrigger);
+      if (!Number.isFinite(parsedTrigger) || parsedTrigger <= 0) {
+        setFormError('Trigger Price must be greater than 0 or left blank.');
+        return;
+      }
+    }
+
+    setFormError('');
     setPlacingOrder(true);
-    const sym = selectedStock?.symbol || stockQuery.trim().toUpperCase();
+    const sym = cleanSym;
     const sName = selectedStock?.name || sym;
     const targetExchange = selectedStock?.detectedExchange || 'NSE';
-    const hasTrigger = Number(triggerPrice) > 0;
+    const hasTrigger = Number(trimmedTrigger) > 0;
 
-    let livePriceToUse = marketPrice;
+    let livePriceToUse = parsedPrice;
     let prevClose = 0;
     let dayChange = 0;
     let dayChangePct = 0;
@@ -188,9 +231,9 @@ export default function PaperTradingModal({
       stockName: sName,
       mcId: selectedStock?.mcId || '',
       action,
-      quantity,
+      quantity: parsedQty,
       marketPrice: livePriceToUse,
-      triggerPrice,
+      triggerPrice: trimmedTrigger ? Number(trimmedTrigger) : 0,
       previousClose: prevClose,
       dayChange,
       dayChangePct,
@@ -277,7 +320,9 @@ export default function PaperTradingModal({
           <View style={styles.fullBody}>
             {/* Stock Search Field */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>Stock</Text>
+              <Text style={styles.fieldLabel}>
+                Stock <Text style={styles.reqStar}>*</Text>
+              </Text>
               <View style={styles.underlineInputBox}>
                 <View style={styles.underlineInputRow}>
                   {stockQuery.trim().length === 0 ? (
@@ -289,6 +334,7 @@ export default function PaperTradingModal({
                     onChangeText={(val) => {
                       setStockQuery(val);
                       setSelectedStock(null);
+                      setFormError('');
                       if (!val.trim()) {
                         setShowSuggestions(false);
                         setStockSuggestions([]);
@@ -342,7 +388,9 @@ export default function PaperTradingModal({
             <View style={styles.grid2}>
               {/* Action Dropdown (Default Buy — no dot, semibold font) */}
               <View style={styles.gridCell}>
-                <Text style={styles.fieldLabel}>Action</Text>
+                <Text style={styles.fieldLabel}>
+                  Action <Text style={styles.reqStar}>*</Text>
+                </Text>
                 <TouchableOpacity
                   style={styles.underlineDropdownTrigger}
                   onPress={() => setActionDropdownOpen((prev) => !prev)}
@@ -375,6 +423,7 @@ export default function PaperTradingModal({
                           onPress={() => {
                             setAction(opt);
                             setActionDropdownOpen(false);
+                            setFormError('');
                           }}
                           activeOpacity={0.8}
                         >
@@ -396,12 +445,17 @@ export default function PaperTradingModal({
 
               {/* Quantity (placeholder 0) */}
               <View style={styles.gridCell}>
-                <Text style={styles.fieldLabel}>Quantity</Text>
+                <Text style={styles.fieldLabel}>
+                  Quantity <Text style={styles.reqStar}>*</Text>
+                </Text>
                 <TextInput
                   style={styles.underlineInput}
                   keyboardType="numeric"
                   value={quantity}
-                  onChangeText={setQuantity}
+                  onChangeText={(val) => {
+                    setQuantity(val);
+                    setFormError('');
+                  }}
                   placeholder="0"
                   placeholderTextColor={Colors.placeholderHint}
                 />
@@ -410,32 +464,47 @@ export default function PaperTradingModal({
               {/* Price (Market Price) */}
               <View style={styles.gridCell}>
                 <View style={styles.labelWithLoader}>
-                  <Text style={styles.fieldLabel}>Price</Text>
+                  <Text style={styles.fieldLabel}>
+                    Price <Text style={styles.reqStar}>*</Text>
+                  </Text>
                   {loadingPrice && <ActivityIndicator size="small" color="#34D399" />}
                 </View>
                 <TextInput
                   style={styles.underlineInput}
                   keyboardType="numeric"
                   value={marketPrice}
-                  onChangeText={setMarketPrice}
+                  onChangeText={(val) => {
+                    setMarketPrice(val);
+                    setFormError('');
+                  }}
                   placeholder="0.00"
                   placeholderTextColor={Colors.placeholderHint}
                 />
               </View>
 
-              {/* Trigger Price */}
+              {/* Trigger Price (Optional) */}
               <View style={styles.gridCell}>
-                <Text style={styles.fieldLabel}>Trigger Price</Text>
+                <Text style={styles.fieldLabel}>Trigger Price (Optional)</Text>
                 <TextInput
                   style={styles.underlineInput}
                   keyboardType="numeric"
                   value={triggerPrice}
-                  onChangeText={setTriggerPrice}
+                  onChangeText={(val) => {
+                    setTriggerPrice(val);
+                    setFormError('');
+                  }}
                   placeholder="0.00"
                   placeholderTextColor={Colors.placeholderHint}
                 />
               </View>
             </View>
+
+            {formError ? (
+              <View style={styles.formErrorBox}>
+                <Ionicons name="alert-circle" size={15} color="#FB7185" />
+                <Text style={styles.formErrorText}>{formError}</Text>
+              </View>
+            ) : null}
           </View>
         </ScrollView>
 
@@ -519,6 +588,27 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#94A3B8',
     marginBottom: 4,
+  },
+  reqStar: {
+    color: '#FB7185',
+    fontWeight: '800',
+  },
+  formErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 113, 133, 0.35)',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  formErrorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FDA4AF',
   },
   labelWithLoader: {
     flexDirection: 'row',

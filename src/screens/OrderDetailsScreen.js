@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -13,10 +13,12 @@ import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import { useAuth } from '../context/AuthContext';
 import { deleteOrderReportEntry } from '../lib/paperTradingStorage';
+import DeleteOrderConfirmModal from '../components/DeleteOrderConfirmModal';
 
 export default function OrderDetailsScreen({ order, onBack }) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const isSuccessful =
     order?.status === 'Successful' ||
@@ -64,6 +66,7 @@ export default function OrderDetailsScreen({ order, onBack }) {
   const handleDeleteOrder = useCallback(async () => {
     if (!order?.id) return;
     await deleteOrderReportEntry(userScope, order.id);
+    setDeleteConfirmOpen(false);
     onBack();
   }, [userScope, order, onBack]);
 
@@ -184,7 +187,7 @@ export default function OrderDetailsScreen({ order, onBack }) {
       <View style={[styles.actionBar, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
         <TouchableOpacity
           style={styles.deleteBtn}
-          onPress={handleDeleteOrder}
+          onPress={() => setDeleteConfirmOpen(true)}
           activeOpacity={0.8}
         >
           <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
@@ -199,6 +202,13 @@ export default function OrderDetailsScreen({ order, onBack }) {
           <Text style={styles.closeText}>Close</Text>
         </TouchableOpacity>
       </View>
+
+      <DeleteOrderConfirmModal
+        visible={deleteConfirmOpen}
+        order={order}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirmDelete={handleDeleteOrder}
+      />
     </SafeAreaView>
   );
 }

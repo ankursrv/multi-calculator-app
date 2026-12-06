@@ -82,7 +82,7 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 function MainApp() {
   const insets = useSafeAreaInsets();
   const { expensesStorageKey } = useAuth();
-  const { language } = useLanguage();
+  const { language, setActiveScreen } = useLanguage();
 
   const [currentScreen, setCurrentScreen] = useState('home');
   const [orderForDetails, setOrderForDetails] = useState(null);
@@ -163,7 +163,8 @@ function MainApp() {
       fadeAnim.setValue(0);
       slideAnim.setValue(-Math.min(72, Math.round(screenWidth * 0.16)));
 
-      // Switch screen; the [currentScreen] effect starts the animation after React commits
+      // Switch screen & update per-screen language scope in the same batch
+      setActiveScreen(screenId);
       setCurrentScreen(screenId);
     };
 
@@ -217,6 +218,7 @@ function MainApp() {
       if (transitionRef.current) transitionRef.current.stop();
       fadeAnim.setValue(0);
       slideAnim.setValue(-Math.min(72, Math.round(screenWidth * 0.16)));
+      setActiveScreen('order-details');
       setCurrentScreen('order-details');
     };
 
@@ -401,6 +403,7 @@ function MainApp() {
               onBack={() => {
                 setOrderForDetails(null);
                 const sourceScreen = orderReportSourceScreen || 'home';
+                setActiveScreen(sourceScreen);
                 setCurrentScreen(sourceScreen);
                 currentScreenRef.current = sourceScreen;
                 setDrawerOpen(true);
