@@ -150,6 +150,18 @@ export function calcOrderLiveMetrics(ord) {
   };
 }
 
+export function isOrderSuccessful(ord) {
+  if (ord?.status === 'Successful') return true;
+  if (
+    ord?.outcome === 'GOAL_ACHIEVED_T1' ||
+    ord?.outcome === 'GOAL_ACHIEVED_T2' ||
+    ord?.outcome === 'MANUAL_PROFIT'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Computes active Holdings from completed ('Successful') Buy and Sell orders
  * sorted chronologically (oldest -> newest) so weighted average buy price and
@@ -165,12 +177,7 @@ export function computeHoldingsFromOrders(orders = []) {
   const map = new Map();
 
   for (const ord of chronological) {
-    const isSuccess =
-      ord?.status === 'Successful' ||
-      ord?.outcome === 'GOAL_ACHIEVED_T1' ||
-      ord?.outcome === 'GOAL_ACHIEVED_T2' ||
-      ord?.outcome === 'MANUAL_PROFIT';
-    if (!isSuccess) continue;
+    if (!isOrderSuccessful(ord)) continue;
 
     const sym = String(ord.symbol || '').trim().toUpperCase();
     if (!sym || sym === 'N/A') continue;

@@ -1130,7 +1130,7 @@ export default function KharchaTrackerScreen({ onBack }) {
                 {fmt(monthTotal)}
               </Text>
 
-              {pendingTotal > 0 ? (
+              {pendingTotal > 0 || pendingCount > 0 ? (
                 <TouchableOpacity
                   style={styles.heroSettleBtn}
                   onPress={openSettleModalForMonth}
@@ -1139,7 +1139,7 @@ export default function KharchaTrackerScreen({ onBack }) {
                   <Ionicons name="flash" size={12} color="#022C22" />
                   <Text style={styles.heroSettleBtnText}>Settle Due</Text>
                 </TouchableOpacity>
-              ) : entries.length > 0 && pendingTotal === 0 ? (
+              ) : entries.length > 0 ? (
                 <View style={styles.allSettledPill}>
                   <Ionicons name="checkmark-circle-outline" size={13} color="#FFFFFF" />
                   <Text style={styles.allSettledText}>All Settled 🎉</Text>
@@ -1169,6 +1169,10 @@ export default function KharchaTrackerScreen({ onBack }) {
                       <View style={styles.heroGreenDot} />
                       <Text style={styles.heroStatLabel}>Paid</Text>
                     </View>
+                    <View style={styles.heroStatLeft}>
+                      <View style={styles.heroAmberDot} />
+                      <Text style={styles.heroStatLabel}>Pending</Text>
+                    </View>
                   </View>
 
                   <View style={styles.heroAmountsSubCol}>
@@ -1176,6 +1180,7 @@ export default function KharchaTrackerScreen({ onBack }) {
                     <Text style={styles.heroStatValue}>{fmt(pendingTotal)}</Text>
                     <Text style={styles.heroStatValue}>{entries.length}</Text>
                     <Text style={styles.heroStatValue}>{paidCount}</Text>
+                    <Text style={styles.heroStatValue}>{pendingCount}</Text>
                   </View>
                 </View>
               </View>
@@ -1188,10 +1193,10 @@ export default function KharchaTrackerScreen({ onBack }) {
           {entries.length > 0 && (() => {
             const paidPct = monthTotal > 0
               ? Math.min(100, Math.max(0, Math.round((paidTotal / monthTotal) * 100)))
-              : pendingTotal === 0
+              : pendingCount === 0
                 ? 100
                 : 0;
-            const hasPending = pendingTotal > 0;
+            const hasPending = pendingTotal > 0 || pendingCount > 0;
             const dotSize = 10;
             const dotWrapSize = 24;
             const tipX = (progressTrackWidth * paidPct) / 100;

@@ -17,7 +17,8 @@ import TradingBottomNav from './TradingBottomNav';
 import { useAuth } from '../context/AuthContext';
 import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
 import {
-  computeHoldingsFromOrders,
+  calcOrderLiveMetrics,
+  isOrderSuccessful,
   loadOrderReport,
   saveOrderReport,
   syncPendingOrdersWithMarket,
@@ -32,7 +33,6 @@ const formatPricePlain = (num) => {
 export default function HoldingsModal({
   visible,
   onClose,
-  onSelectSell,
   onSelectTab,
   disableBackHandler = false,
   layerIndex = 0,
@@ -88,7 +88,10 @@ export default function HoldingsModal({
     };
   }, [visible, userScope, refreshLiveHoldings]);
 
-  const holdings = useMemo(() => computeHoldingsFromOrders(orders), [orders]);
+  const pendingOrRejectedOrders = useMemo(
+    () => orders.filter((ord) => !isOrderSuccessful(ord)),
+    [orders]
+  );
 
   return (
     <DrawerSlideModal
@@ -120,7 +123,7 @@ export default function HoldingsModal({
               Holdings
             </Text>
             <Text style={styles.headerSub} numberOfLines={1}>
-              Bought Stocks · Tap any stock to Sell
+              Pending &amp; Rejected Orders
             </Text>
           </View>
 
@@ -156,56 +159,54 @@ export default function HoldingsModal({
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {holdings.length === 0 ? (
+          {pendingOrRejectedOrders.length === 0 ? (
             <View style={styles.emptyCard}>
               <MaterialCommunityIcons
                 name="briefcase-outline"
                 size={38}
                 color="#64748B"
               />
-              <Text style={styles.emptyTitle}>No Holdings Found</Text>
+              <Text style={styles.emptyTitle}>No Pending / Rejected Orders</Text>
               <Text style={styles.emptySub}>
-                Jab aap Trade Order se koi stock Buy karenge aur wo Successful hoga, to wo yahan Holdings me show hoga. Yahan se aap use Sell kar sakte hain.
+                Yahan sirf Pending ya Rejected orders show hote hain. Abhi koi Pending ya Rejected order nahi hai.
               </Text>
             </View>
           ) : (
-            holdings.map((h) => {
-              const pnlPrefix = h.pnl >= 0 ? '+' : '';
-              const pctPrefix = h.pnlPct >= 0 ? '+' : '';
-              const todayPrefix = (h.todayPnl || 0) >= 0 ? '+' : '';
-              const todayPctPrefix = (h.todayPnlPct || 0) >= 0 ? '+' : '';
+            pendingOrRejectedOrders.map((ord) => {
+              const isRejected = String(ord?.status || '').toLowerCase() === 'rejected';
+              const actionLabel = ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy');
+              const isSell = actionLabel === 'Sell';
+              const ordQty = ord.quantity ?? ord.qty ?? 0;
+              const { liveCmp, ordPrice, diff, diffPct, isProfit } = calcOrderLiveMetrics(ord);
+              const diffPrefix = diff >= 0 ? '+' : '';
+              const pctPrefix = diffPct >= 0 ? '+' : '';
 
               return (
-                <TouchableOpacity
-                  key={h.key}
-                  style={styles.holdingBox}
-                  onPress={() => onSelectSell?.(h)}
-                  activeOpacity={0.82}
-                >
+                <View key={ord.id} style={styles.holdingBox}>
                   {/* Top Row: Stock + Exchange | Live Price + P&L */}
                   <View style={styles.topSection}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.stockTitle} numberOfLines={1}>
-                        {h.symbol}
+                        {ord.symbol || 'N/A'}
                       </Text>
-                      <Text style={styles.exchangeLabel}>
-                        {h.exchange} · {h.stockName}
+                      <Text style={styles.exchangeLabel} numberOfLines={1}>
+                        {ord.exchange || 'NSE'} · {ord.stockName || '--'}
                       </Text>
                     </View>
 
                     <View style={{ alignItems: 'flex-end' }}>
                       <Text style={styles.liveCmpText}>
-                        {formatPricePlain(h.livePrice)}
+                        {formatPricePlain(liveCmp > 0 ? liveCmp : ordPrice)}
                       </Text>
                       <Text
                         style={[
                           styles.deltaText,
-                          { color: h.isProfit ? '#10B981' : '#EF4444' },
+                          { color: isProfit ? '#10B981' : '#EF4444' },
                         ]}
                       >
-                        {pnlPrefix}
-                        {h.pnl.toFixed(2)} ({pctPrefix}
-                        {h.pnlPct.toFixed(2)}%)
+                        {diffPrefix}
+                        {diff.toFixed(2)} ({pctPrefix}
+                        {diffPct.toFixed(2)}%)
                       </Text>
                     </View>
                   </View>
@@ -215,49 +216,45 @@ export default function HoldingsModal({
                   {/* Bottom Details Row */}
                   <View style={styles.bottomRows}>
                     <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Available Qty</Text>
-                      <Text style={styles.metricVal}>{h.qty}</Text>
-                    </View>
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Buy Price</Text>
-                      <Text style={styles.metricVal}>{formatPricePlain(h.avgBuyPrice)}</Text>
-                    </View>
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Market Value(₹)</Text>
-                      <Text style={styles.metricVal}>{formatPricePlain(h.currentValue)}</Text>
-                    </View>
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>P&amp;L(₹)</Text>
+                      <Text style={styles.metricLabel}>Status</Text>
                       <Text
                         style={[
                           styles.metricVal,
-                          { color: h.isProfit ? '#10B981' : '#EF4444' },
+                          { color: isRejected ? '#FB7185' : '#FBBF24' },
                         ]}
                       >
-                        {pnlPrefix}
-                        {formatPricePlain(h.pnl)} ({pctPrefix}
-                        {h.pnlPct.toFixed(2)}%)
-                      </Text>
-                    </View>
-                    <View style={styles.metricRow}>
-                      <Text style={styles.metricLabel}>Today&apos;s P&amp;L(₹)</Text>
-                      <Text
-                        style={[
-                          styles.metricVal,
-                          { color: (h.todayPnl || 0) >= 0 ? '#10B981' : '#EF4444' },
-                        ]}
-                      >
-                        {todayPrefix}
-                        {formatPricePlain(h.todayPnl || 0)} ({todayPctPrefix}
-                        {(h.todayPnlPct || 0).toFixed(2)}%)
+                        {isRejected ? 'Rejected' : 'Pending'}
                       </Text>
                     </View>
                     <View style={styles.metricRow}>
                       <Text style={styles.metricLabel}>Action</Text>
-                      <Text style={styles.sellActionText}>TAP TO SELL</Text>
+                      <Text
+                        style={[
+                          styles.metricVal,
+                          { color: isSell ? '#FB7185' : '#34D399' },
+                        ]}
+                      >
+                        {actionLabel}
+                      </Text>
+                    </View>
+                    <View style={styles.metricRow}>
+                      <Text style={styles.metricLabel}>Quantity</Text>
+                      <Text style={styles.metricVal}>{ordQty}</Text>
+                    </View>
+                    <View style={styles.metricRow}>
+                      <Text style={styles.metricLabel}>Order Price (₹)</Text>
+                      <Text style={styles.metricVal}>{formatPricePlain(ordPrice)}</Text>
+                    </View>
+                    <View style={styles.metricRow}>
+                      <Text style={styles.metricLabel}>Trigger Price (₹)</Text>
+                      <Text style={styles.metricVal}>
+                        {(ord.triggerPrice ?? 0) > 0
+                          ? formatPricePlain(ord.triggerPrice)
+                          : '--'}
+                      </Text>
                     </View>
                   </View>
-                </TouchableOpacity>
+                </View>
               );
             })
           )}

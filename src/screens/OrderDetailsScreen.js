@@ -147,15 +147,6 @@ export default function OrderDetailsScreen({ order, onBack }) {
             {order?.symbol || 'N/A'} ({order?.exchange || 'NSE'})
           </Text>
         </View>
-
-        <TouchableOpacity
-          onPress={onBack}
-          style={styles.headerBtn}
-          hitSlop={HIT_SLOP}
-          activeOpacity={0.75}
-        >
-          <Ionicons name="close" size={20} color="#94A3B8" />
-        </TouchableOpacity>
       </LinearGradient>
 
       <ScrollView

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -21,6 +21,7 @@ import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
 import {
   calcOrderLiveMetrics,
   deleteOrderReportEntry,
+  isOrderSuccessful,
   loadOrderReport,
   saveOrderReport,
   syncPendingOrdersWithMarket,
@@ -58,18 +59,6 @@ const formatTimeOnly = (ts) => {
   return `${hh}:${min}`;
 };
 
-function isOrderSuccessful(ord) {
-  if (ord?.status === 'Successful') return true;
-  if (
-    ord?.outcome === 'GOAL_ACHIEVED_T1' ||
-    ord?.outcome === 'GOAL_ACHIEVED_T2' ||
-    ord?.outcome === 'MANUAL_PROFIT'
-  ) {
-    return true;
-  }
-  return false;
-}
-
 export default function OrderReportModal({
   visible,
   onClose,
@@ -88,6 +77,10 @@ export default function OrderReportModal({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
+  const successfulOrders = useMemo(
+    () => orders.filter(isOrderSuccessful),
+    [orders]
+  );
 
   const closeDetailsToReport = useCallback(() => {
     setDeleteConfirmOpen(false);
@@ -247,15 +240,6 @@ export default function OrderReportModal({
                 <Ionicons name="refresh" size={18} color="#34D399" />
               )}
             </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={onClose}
-              style={styles.headerBtn}
-              hitSlop={HIT_SLOP}
-              activeOpacity={0.75}
-            >
-              <Ionicons name="close" size={20} color="#94A3B8" />
-            </TouchableOpacity>
           </LinearGradient>
 
           <ScrollView
@@ -266,20 +250,20 @@ export default function OrderReportModal({
             ]}
             showsVerticalScrollIndicator={false}
           >
-            {orders.length === 0 ? (
+            {successfulOrders.length === 0 ? (
               <View style={styles.emptyCard}>
                 <MaterialCommunityIcons
                   name="clipboard-text-outline"
                   size={38}
                   color="#64748B"
                 />
-                <Text style={styles.emptyTitle}>No Orders Found</Text>
+                <Text style={styles.emptyTitle}>No Successful Orders Found</Text>
                 <Text style={styles.emptySub}>
-                  Hamburger menu → Trade Order me jaakar Buy ya Sell order place karein. Har order yahan alag box me show hoga.
+                  Sirf Successful orders yahan Order Report me show honge. Pending ya Rejected orders Holdings page par dikhenge.
                 </Text>
               </View>
             ) : (
-              orders.map((ord) => {
+              successfulOrders.map((ord) => {
                 const success = isOrderSuccessful(ord);
                 const actionLabel = ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy');
                 const isSell = actionLabel === 'Sell';
@@ -413,15 +397,6 @@ export default function OrderReportModal({
                 {selectedOrder?.symbol || 'N/A'} · {selectedOrder?.exchange || 'NSE'}
               </Text>
             </View>
-
-            <TouchableOpacity
-              onPress={closeDetailsToReport}
-              style={styles.headerBtn}
-              hitSlop={HIT_SLOP}
-              activeOpacity={0.75}
-            >
-              <Ionicons name="close" size={20} color="#94A3B8" />
-            </TouchableOpacity>
           </LinearGradient>
 
           <ScrollView
