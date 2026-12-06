@@ -21,6 +21,7 @@ const SECTION_CHIPS = [
   { id: 'analysis', label: 'AI Analysis' },
   { id: 'scanner', label: 'Scanner' },
   { id: 'risk', label: 'Risk Lab' },
+  { id: 'portfolio', label: 'Portfolio & Funds' },
   { id: 'steps', label: 'How to Use' },
 ];
 
@@ -472,6 +473,50 @@ export default function StockMarketGuideModal({
               <NumberedBlock num="5" title="Portfolio Monitor & Trade Order Execution">
                 <BulletItem title="Add to Risk Lab Portfolio" desc="AI Analysis tab mein Smart Trade Plan ke neeche button daba kar HDFCBANK track karein — yahan Heat %, Total Exposure, aur Remaining Risk Cap dikhega." />
                 <BulletItem title="Trade Order" desc="Risk Lab se nikle Optimal Qty aur Entry/Trigger level ke base par Hamburger (☰) → Trade Order mein jaakar Buy/Sell place karein." />
+              </NumberedBlock>
+            </GuideSectionCard>
+          )}
+
+          {/* PORTFOLIO & FUNDS + STRATEGY TAGS */}
+          {showSection('portfolio') && (
+            <GuideSectionCard
+              icon="chart-pie"
+              accent="#34D399"
+              tag="SIDE DRAWER"
+              title="Portfolio & Multi-Fund Trading"
+            >
+              <Text style={styles.introNote}>
+                Side Drawer (☰) → Portfolio &amp; Funds me jaakar aap alag-alag trading funds bana kar apna portfolio manage kar sakte hain:
+              </Text>
+
+              <NumberedBlock num="1" title="Strategy Tags (Create Trading Fund)">
+                <BulletItem
+                  title="Swing"
+                  desc="Short-to-medium term trades (kuch din se lekar kuch hafton tak hold karne wale stocks ke liye)."
+                />
+                <BulletItem
+                  title="Long Term"
+                  desc="Lambi avadhi ke investment (mahinon ya saalon tak hold karne wale stocks / bluechip portfolio ke liye)."
+                />
+                <BulletItem
+                  title="Intraday"
+                  desc="Same-day buying & selling wale fast trades ko alag track karne ke liye."
+                />
+                <BulletItem
+                  title="Custom"
+                  desc="Kisi bhi alag goal ke liye (jaise SIP, Dividend, Smallcap Experiment, Test Capital, etc.)."
+                />
+              </NumberedBlock>
+
+              <NumberedBlock num="2" title="Optional Capital & Active Fund Trading">
+                <BulletItem
+                  title="Capital Optional"
+                  desc="Fund banate waqt Initial Capital (₹) add kar sakte hain ya 0 / blank chhod kar bina deposit cap ke bhi portfolio track kar sakte hain. Baad me '+ Add Cash' se top-up bhi ho sakta hai."
+                />
+                <BulletItem
+                  title="Set Active Fund"
+                  desc="Jis fund ko Active mark karenge, Trade Order me place kiye gaye naye Buy/Sell orders automatically us fund ke Portfolio me track honge."
+                />
               </NumberedBlock>
             </GuideSectionCard>
           )}

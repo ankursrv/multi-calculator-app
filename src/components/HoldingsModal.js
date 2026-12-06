@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -13,15 +17,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import DrawerSlideModal from './DrawerSlideModal';
+import DeleteOrderConfirmModal from './DeleteOrderConfirmModal';
 import TradingBottomNav from './TradingBottomNav';
 import { useAuth } from '../context/AuthContext';
 import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
 import {
   calcOrderLiveMetrics,
+  deleteOrderReportEntry,
+  getAvailableHoldingQty,
   isOrderSuccessful,
   loadOrderReport,
   saveOrderReport,
   syncPendingOrdersWithMarket,
+  updatePendingOrderTrigger,
 } from '../lib/paperTradingStorage';
 
 const formatPricePlain = (num) => {
@@ -43,6 +51,13 @@ export default function HoldingsModal({
 
   const [orders, setOrders] = useState([]);
   const [syncing, setSyncing] = useState(false);
+  const [modifyOrder, setModifyOrder] = useState(null);
+  const [modifyQtyVal, setModifyQtyVal] = useState('');
+  const [modifyTriggerVal, setModifyTriggerVal] = useState('');
+  const [modifyErrors, setModifyErrors] = useState({});
+  const [savingTrigger, setSavingTrigger] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
 
   const refreshLiveHoldings = useCallback(async () => {
     const current = await loadOrderReport(userScope);
@@ -93,6 +108,92 @@ export default function HoldingsModal({
     [orders]
   );
 
+  const openModifyTrigger = useCallback((ord) => {
+    setModifyOrder(ord);
+    setModifyQtyVal(String(ord?.quantity ?? ord?.qty ?? ''));
+    setModifyTriggerVal(
+      (ord?.triggerPrice ?? 0) > 0
+        ? String(ord.triggerPrice)
+        : (ord?.marketPrice ?? ord?.placedPrice ?? 0) > 0
+        ? String(ord.marketPrice ?? ord.placedPrice)
+        : ''
+    );
+    setModifyErrors({});
+  }, []);
+
+  const closeModifyTrigger = useCallback(() => {
+    if (savingTrigger) return;
+    setModifyOrder(null);
+    setModifyQtyVal('');
+    setModifyTriggerVal('');
+    setModifyErrors({});
+  }, [savingTrigger]);
+
+  const handleSaveModifyTrigger = useCallback(async () => {
+    if (!modifyOrder) return;
+    const nextErrors = {};
+
+    const trimmedQty = modifyQtyVal.trim();
+    const parsedQty = Math.floor(Number(trimmedQty));
+    const isSellOrder =
+      (modifyOrder.action || (modifyOrder.side === 'SELL' ? 'Sell' : 'Buy')) === 'Sell';
+
+    if (!trimmedQty || !Number.isFinite(parsedQty) || parsedQty <= 0) {
+      nextErrors.quantity = 'Enter valid quantity';
+    } else if (isSellOrder) {
+      const held = getAvailableHoldingQty(
+        orders,
+        modifyOrder.symbol,
+        modifyOrder.exchange || 'NSE'
+      );
+      if (held <= 0) {
+        nextErrors.quantity = 'No held shares to sell';
+      } else if (parsedQty > held) {
+        nextErrors.quantity = `Only ${held} shares held`;
+      }
+    }
+
+    const trimmedTrigger = modifyTriggerVal.trim();
+    const parsedTrigger = Number(trimmedTrigger);
+    const liveCmp = Number(modifyOrder.marketPrice ?? modifyOrder.placedPrice ?? 0);
+
+    if (!trimmedTrigger || !Number.isFinite(parsedTrigger) || parsedTrigger <= 0) {
+      nextErrors.triggerPrice = 'Enter valid trigger price';
+    } else if (Number.isFinite(liveCmp) && liveCmp > 0 && parsedTrigger < liveCmp) {
+      nextErrors.triggerPrice = 'Must be >= Market Price';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setModifyErrors(nextErrors);
+      return;
+    }
+
+    setSavingTrigger(true);
+    const updated = await updatePendingOrderTrigger(userScope, modifyOrder.id, {
+      quantity: parsedQty,
+      triggerPrice: parsedTrigger,
+    });
+    setOrders(updated);
+    setSavingTrigger(false);
+    setModifyOrder(null);
+    setModifyQtyVal('');
+    setModifyTriggerVal('');
+    setModifyErrors({});
+  }, [modifyOrder, modifyQtyVal, modifyTriggerVal, orders, userScope]);
+
+  const requestCancelPendingOrder = useCallback((ord) => {
+    setCancelTarget(ord);
+    setCancelConfirmOpen(true);
+  }, []);
+
+  const handleConfirmCancelOrder = useCallback(async () => {
+    if (!cancelTarget) return;
+    const next = await deleteOrderReportEntry(userScope, cancelTarget.id);
+    setOrders(next);
+    setCancelConfirmOpen(false);
+    setCancelTarget(null);
+  }, [cancelTarget, userScope]);
+
   return (
     <DrawerSlideModal
       visible={visible}
@@ -139,15 +240,6 @@ export default function HoldingsModal({
             ) : (
               <Ionicons name="refresh" size={18} color="#34D399" />
             )}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={onClose}
-            style={styles.headerBtn}
-            hitSlop={HIT_SLOP}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="close" size={20} color="#94A3B8" />
           </TouchableOpacity>
         </LinearGradient>
 
@@ -254,6 +346,28 @@ export default function HoldingsModal({
                       </Text>
                     </View>
                   </View>
+
+                  {!isRejected ? (
+                    <View style={styles.cardActionRow}>
+                      <TouchableOpacity
+                        style={styles.modifyBtn}
+                        onPress={() => openModifyTrigger(ord)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="create-outline" size={14} color="#38BDF8" />
+                        <Text style={styles.modifyBtnText}>Modify Order</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.cancelOrderBtn}
+                        onPress={() => requestCancelPendingOrder(ord)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="close-circle-outline" size={14} color="#FB7185" />
+                        <Text style={styles.cancelOrderBtnText}>Cancel Order</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
                 </View>
               );
             })
@@ -264,6 +378,130 @@ export default function HoldingsModal({
           <TradingBottomNav activeTab="holdings" onSelectTab={onSelectTab} />
         ) : null}
       </View>
+
+      {/* Modify Pending Qty & Trigger Price Modal (2-Column Grid) */}
+      <Modal
+        visible={Boolean(modifyOrder)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={closeModifyTrigger}
+      >
+        <KeyboardAvoidingView style={styles.modifyOverlay} behavior="padding">
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeModifyTrigger} />
+          <View style={styles.modifyCard}>
+            <View style={styles.modifyHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modifyTitle}>Modify Order</Text>
+                <Text style={styles.modifySub} numberOfLines={1}>
+                  {modifyOrder?.symbol} · {modifyOrder?.action || 'Buy'} · CMP ₹{formatPricePlain(modifyOrder?.marketPrice ?? modifyOrder?.placedPrice ?? 0)}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={closeModifyTrigger} hitSlop={HIT_SLOP}>
+                <Ionicons name="close" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modifyGrid}>
+              <View style={styles.modifyGridCell}>
+                <Text style={styles.modifyInputLabel}>Quantity</Text>
+                <View
+                  style={[
+                    styles.modifyUnderlineWrap,
+                    Boolean(modifyErrors.quantity) && styles.modifyUnderlineError,
+                  ]}
+                >
+                  <TextInput
+                    style={styles.modifyInput}
+                    keyboardType="numeric"
+                    value={modifyQtyVal}
+                    onChangeText={(val) => {
+                      setModifyQtyVal(val);
+                      if (modifyErrors.quantity) {
+                        setModifyErrors((prev) => ({ ...prev, quantity: '' }));
+                      }
+                    }}
+                    placeholder="0"
+                    placeholderTextColor={Colors.placeholderHint}
+                  />
+                </View>
+                {modifyErrors.quantity ? (
+                  <Text style={styles.modifyErrorText}>{modifyErrors.quantity}</Text>
+                ) : null}
+              </View>
+
+              <View style={styles.modifyGridCell}>
+                <Text style={styles.modifyInputLabel}>Trigger Price (₹)</Text>
+                <View
+                  style={[
+                    styles.modifyUnderlineWrap,
+                    Boolean(modifyErrors.triggerPrice) && styles.modifyUnderlineError,
+                  ]}
+                >
+                  <TextInput
+                    style={styles.modifyInput}
+                    keyboardType="numeric"
+                    value={modifyTriggerVal}
+                    onChangeText={(val) => {
+                      setModifyTriggerVal(val);
+                      if (modifyErrors.triggerPrice) {
+                        setModifyErrors((prev) => ({ ...prev, triggerPrice: '' }));
+                      }
+                    }}
+                    placeholder="0.00"
+                    placeholderTextColor={Colors.placeholderHint}
+                    autoFocus
+                  />
+                </View>
+                {modifyErrors.triggerPrice ? (
+                  <Text style={styles.modifyErrorText}>{modifyErrors.triggerPrice}</Text>
+                ) : null}
+              </View>
+            </View>
+
+            <Text style={styles.modifyHintText}>
+              Set Trigger equal to Market Price to execute immediately, or higher to stay pending.
+            </Text>
+
+            <View style={styles.modifyBtnRow}>
+              <TouchableOpacity
+                style={styles.modifySecondaryBtn}
+                onPress={closeModifyTrigger}
+                disabled={savingTrigger}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modifySecondaryText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modifyPrimaryBtn, savingTrigger && { opacity: 0.6 }]}
+                onPress={handleSaveModifyTrigger}
+                disabled={savingTrigger}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.modifyPrimaryText}>
+                  {savingTrigger ? 'Updating...' : 'Update Order'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <DeleteOrderConfirmModal
+        visible={cancelConfirmOpen}
+        order={cancelTarget}
+        title="Cancel Pending Order?"
+        confirmLabel="Cancel Order"
+        infoPrefix="If you cancel this pending order,"
+        infoSuffix="will be removed from"
+        infoHighlight="Holdings"
+        infoTail="and will not be executed."
+        onCancel={() => {
+          setCancelConfirmOpen(false);
+          setCancelTarget(null);
+        }}
+        onConfirmDelete={handleConfirmCancelOrder}
+      />
     </DrawerSlideModal>
   );
 }
@@ -383,10 +621,149 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#F8FAFC',
   },
-  sellActionText: {
+  cardActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  modifyBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 9,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.3)',
+  },
+  modifyBtnText: {
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '700',
+    color: '#38BDF8',
+  },
+  cancelOrderBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 9,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 113, 133, 0.3)',
+  },
+  cancelOrderBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
     color: '#FB7185',
-    letterSpacing: 0.5,
+  },
+  modifyOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.76)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  modifyCard: {
+    backgroundColor: Colors.bgSecondary,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    padding: 18,
+  },
+  modifyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 16,
+  },
+  modifyGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 14,
+  },
+  modifyGridCell: {
+    flex: 1,
+  },
+  modifyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  modifySub: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#94A3B8',
+    marginTop: 2,
+  },
+  modifyInputLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#94A3B8',
+    marginBottom: 4,
+  },
+  modifyUnderlineWrap: {
+    borderBottomWidth: 1.5,
+    borderBottomColor: Colors.cardBorder,
+    paddingVertical: 6,
+  },
+  modifyUnderlineError: {
+    borderBottomColor: '#FB7185',
+  },
+  modifyInput: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    paddingVertical: 2,
+  },
+  modifyErrorText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#FB7185',
+    marginTop: 5,
+  },
+  modifyHintText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 6,
+    lineHeight: 16,
+  },
+  modifyBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  modifySecondaryBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: 'rgba(30, 41, 59, 0.72)',
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modifySecondaryText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  modifyPrimaryBtn: {
+    flex: 1.3,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#0EA5E9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modifyPrimaryText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
 });

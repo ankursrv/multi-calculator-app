@@ -22,6 +22,12 @@ const SHEET_HIDDEN_OFFSET = 420;
 export default function DeleteOrderConfirmModal({
   visible,
   order,
+  title = 'Delete Order?',
+  confirmLabel = 'Delete Order',
+  infoPrefix = 'If you delete this order,',
+  infoSuffix = 'will be permanently removed from your',
+  infoHighlight = 'Order Report',
+  infoTail = 'page and cannot be recovered.',
   onCancel,
   onConfirmDelete,
 }) {
@@ -149,7 +155,7 @@ export default function DeleteOrderConfirmModal({
             <Ionicons name="trash-outline" size={24} color="#FB7185" />
           </View>
 
-          <Text style={styles.title}>Delete Order?</Text>
+          <Text style={styles.title}>{title}</Text>
 
           <View style={styles.stockPill}>
             <Text style={styles.stockPillText} numberOfLines={1}>
@@ -158,9 +164,8 @@ export default function DeleteOrderConfirmModal({
           </View>
 
           <Text style={styles.infoText}>
-            If you delete this order, <Text style={styles.infoBold}>{symbol}</Text> will be
-            permanently removed from your <Text style={styles.infoBold}>Order Report</Text> page
-            and cannot be recovered.
+            {infoPrefix} <Text style={styles.infoBold}>{symbol}</Text> {infoSuffix}{' '}
+            <Text style={styles.infoBold}>{infoHighlight}</Text> {infoTail}
           </Text>
 
           <View style={styles.btnRow}>
@@ -181,7 +186,7 @@ export default function DeleteOrderConfirmModal({
             >
               <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
               <Text style={styles.confirmText}>
-                {deleting ? 'Deleting...' : 'Delete Order'}
+                {deleting ? 'Deleting...' : confirmLabel}
               </Text>
             </TouchableOpacity>
           </View>

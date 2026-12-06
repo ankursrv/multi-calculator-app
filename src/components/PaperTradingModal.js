@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -24,9 +24,22 @@ import {
 import {
   appendOrderReport,
   buildTradeOrderRecord,
+  estimateTradeCharges,
+  getAvailableHoldingQty,
+  loadOrderReport,
 } from '../lib/paperTradingStorage';
+import { getActiveFund } from '../lib/fundsPortfolioStorage';
 
 const ACTION_OPTIONS = ['Buy', 'Sell'];
+
+function formatMoneyInr(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '₹0';
+  return `₹${n.toLocaleString('en-IN', {
+    minimumFractionDigits: n % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 export default function PaperTradingModal({
   visible,
@@ -57,6 +70,7 @@ export default function PaperTradingModal({
   const [placingOrder, setPlacingOrder] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [appliedDraftNonce, setAppliedDraftNonce] = useState(0);
+  const [existingOrders, setExistingOrders] = useState([]);
 
   const clearFieldError = useCallback((field) => {
     setFieldErrors((prev) => {
@@ -66,6 +80,50 @@ export default function PaperTradingModal({
       return next;
     });
   }, []);
+
+  // Load current orders for held-quantity check when Selling
+  useEffect(() => {
+    if (!visible) return undefined;
+    let alive = true;
+    loadOrderReport(userScope).then((list) => {
+      if (alive) setExistingOrders(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [visible, userScope, activationKey]);
+
+  const activeSym = useMemo(
+    () =>
+      String(selectedStock?.symbol || stockQuery.trim() || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9&-]/g, ''),
+    [selectedStock, stockQuery]
+  );
+  const activeExchange = selectedStock?.detectedExchange || 'NSE';
+
+  const availableHeldQty = useMemo(
+    () => (activeSym ? getAvailableHoldingQty(existingOrders, activeSym, activeExchange) : 0),
+    [existingOrders, activeSym, activeExchange]
+  );
+
+  const effectiveEstimatePrice = useMemo(() => {
+    const t = Number(triggerPrice);
+    const m = Number(marketPrice);
+    if (Number.isFinite(t) && t > 0) return t;
+    if (Number.isFinite(m) && m > 0) return m;
+    return 0;
+  }, [triggerPrice, marketPrice]);
+
+  const orderEstimate = useMemo(
+    () =>
+      estimateTradeCharges({
+        quantity,
+        price: effectiveEstimatePrice,
+      }),
+    [quantity, effectiveEstimatePrice]
+  );
 
   // Apply pre-filled Sell draft when opened from Holdings (React render-phase prop sync)
   if (initialDraft && initialDraft.nonce && initialDraft.nonce !== appliedDraftNonce) {
@@ -179,6 +237,17 @@ export default function PaperTradingModal({
     const parsedQty = Math.floor(Number(quantity));
     if (!quantity.trim() || !Number.isFinite(parsedQty) || parsedQty <= 0) {
       nextErrors.quantity = 'Enter valid quantity';
+    } else if (action === 'Sell' && cleanSym) {
+      const held = getAvailableHoldingQty(
+        existingOrders,
+        cleanSym,
+        selectedStock?.detectedExchange || 'NSE'
+      );
+      if (held <= 0) {
+        nextErrors.quantity = 'No held shares to sell';
+      } else if (parsedQty > held) {
+        nextErrors.quantity = `Only ${held} shares held`;
+      }
     }
 
     const parsedPrice = Number(marketPrice);
@@ -236,19 +305,24 @@ export default function PaperTradingModal({
       return;
     }
 
-    const record = buildTradeOrderRecord({
-      exchange: targetExchange,
-      symbol: sym,
-      stockName: sName,
-      mcId: selectedStock?.mcId || '',
-      action,
-      quantity: parsedQty,
-      marketPrice: livePriceToUse,
-      triggerPrice: hasTrigger ? parsedTrigger : 0,
-      previousClose: prevClose,
-      dayChange,
-      dayChangePct,
-    });
+    const activeFund = await getActiveFund(userScope);
+    const record = {
+      ...buildTradeOrderRecord({
+        exchange: targetExchange,
+        symbol: sym,
+        stockName: sName,
+        mcId: selectedStock?.mcId || '',
+        action,
+        quantity: parsedQty,
+        marketPrice: livePriceToUse,
+        triggerPrice: hasTrigger ? parsedTrigger : 0,
+        previousClose: prevClose,
+        dayChange,
+        dayChangePct,
+      }),
+      fundId: activeFund?.id || '',
+      fundName: activeFund?.name || '',
+    };
 
     await appendOrderReport(userScope, record);
 
@@ -267,6 +341,7 @@ export default function PaperTradingModal({
     quantity,
     marketPrice,
     triggerPrice,
+    existingOrders,
     userScope,
     handleClearForm,
     onOpenOrderReport,
@@ -430,6 +505,7 @@ export default function PaperTradingModal({
                           onPress={() => {
                             setAction(opt);
                             setActionDropdownOpen(false);
+                            clearFieldError('quantity');
                           }}
                           activeOpacity={0.8}
                         >
@@ -451,7 +527,12 @@ export default function PaperTradingModal({
 
               {/* Quantity (placeholder 0) */}
               <View style={styles.gridCell}>
-                <Text style={styles.fieldLabel}>Quantity</Text>
+                <View style={styles.labelWithLoader}>
+                  <Text style={styles.fieldLabel}>Quantity</Text>
+                  {action === 'Sell' && activeSym ? (
+                    <Text style={styles.heldHintText}>Avail: {availableHeldQty}</Text>
+                  ) : null}
+                </View>
                 <View
                   style={[
                     styles.underlineCellWrap,
@@ -524,6 +605,18 @@ export default function PaperTradingModal({
             </View>
           </View>
         </ScrollView>
+
+        {/* Estimated Order Value & Charges Preview */}
+        <View style={styles.estimateStrip}>
+          <View style={styles.estimateCol}>
+            <Text style={styles.estimateLabel}>Est. Order Value</Text>
+            <Text style={styles.estimateVal}>{formatMoneyInr(orderEstimate.orderValue)}</Text>
+          </View>
+          <View style={[styles.estimateCol, { alignItems: 'flex-end' }]}>
+            <Text style={styles.estimateLabel}>Est. Charges</Text>
+            <Text style={styles.estimateVal}>~{formatMoneyInr(orderEstimate.estCharges)}</Text>
+          </View>
+        </View>
 
         {/* Sticky Bottom Action Bar — Horizontal CLEAR & PLACE ORDER */}
         <View style={[styles.actionBar, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
@@ -755,5 +848,34 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#94A3B8',
     letterSpacing: 0.8,
+  },
+  heldHintText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#38BDF8',
+  },
+  estimateStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    backgroundColor: 'rgba(2, 6, 23, 0.88)',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(51, 65, 85, 0.6)',
+  },
+  estimateCol: {
+    flex: 1,
+  },
+  estimateLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  estimateVal: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#F8FAFC',
+    marginTop: 1,
   },
 });

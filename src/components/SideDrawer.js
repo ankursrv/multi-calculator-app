@@ -27,6 +27,7 @@ import StockMarketGuideModal from './StockMarketGuideModal';
 import PaperTradingModal from './PaperTradingModal';
 import OrderReportModal from './OrderReportModal';
 import HoldingsModal from './HoldingsModal';
+import PortfolioModal from './PortfolioModal';
 
 const LANGUAGE_OPTIONS = [
   { code: 'en', label: 'English', labelHi: 'English' },
@@ -159,8 +160,8 @@ const SideDrawer = forwardRef(function SideDrawer(
   const [progress] = useState(() => new Animated.Value(visible ? 1 : 0));
   const [expandAnim] = useState(() => new Animated.Value(0));
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [modalStack, setModalStack] = useState([]); // chronological history of 'trade' | 'holdings' | 'report' | 'guide'
-  const [tabTicks, setTabTicks] = useState({ trade: 0, holdings: 0, report: 0, guide: 0 });
+  const [modalStack, setModalStack] = useState([]); // chronological history of 'trade' | 'holdings' | 'report' | 'portfolio' | 'guide'
+  const [tabTicks, setTabTicks] = useState({ trade: 0, holdings: 0, report: 0, portfolio: 0, guide: 0 });
   const [tradeDraft, setTradeDraft] = useState(null);
   const [externalOnly, setExternalOnly] = useState(false);
   const orderDetailsBackRef = useRef(null);
@@ -539,6 +540,29 @@ const SideDrawer = forwardRef(function SideDrawer(
                 </LinearGradient>
               </TouchableOpacity>
 
+              {/* Portfolio & Funds (Multi-Fund Tracking & Analytics) */}
+              <TouchableOpacity
+                style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
+                onPress={() => openRootModal('portfolio')}
+                activeOpacity={0.82}
+              >
+                <LinearGradient
+                  colors={theme.cardGradient}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.menuCardGrad}
+                >
+                  <MaterialCommunityIcons name="chart-pie" size={20} color={theme.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>Portfolio &amp; Funds</Text>
+                    <Text style={styles.menuSub} numberOfLines={2}>
+                      Multiple trading funds banayein aur live portfolio P&amp;L dekhein
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.accent} />
+                </LinearGradient>
+              </TouchableOpacity>
+
               {/* Stock Market AI User Guide Entry — plain icon only (no box styling) */}
               <TouchableOpacity
                 style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
@@ -598,6 +622,42 @@ const SideDrawer = forwardRef(function SideDrawer(
         disableBackHandler={activeModal !== 'holdings'}
         layerIndex={stackLayerOf('holdings')}
         activationKey={tabTicks.holdings}
+        onSelectSell={(holding) => {
+          setTradeDraft({
+            nonce: Date.now(),
+            symbol: holding.symbol,
+            stockName: holding.stockName,
+            exchange: holding.exchange || 'NSE',
+            action: 'Sell',
+            quantity: holding.qty,
+            marketPrice: holding.livePrice > 0 ? holding.livePrice : holding.avgBuyPrice,
+          });
+          setModalStack((prev) => {
+            if (prev[prev.length - 1] === 'trade') return prev;
+            const next = [...prev, 'trade'];
+            return next.length > 12 ? next.slice(next.length - 12) : next;
+          });
+          setTabTicks((prev) => ({ ...prev, trade: prev.trade + 1 }));
+        }}
+      />
+      <PortfolioModal
+        visible={modalStack.includes('portfolio')}
+        onClose={popTopModal}
+        disableBackHandler={activeModal !== 'portfolio'}
+        layerIndex={stackLayerOf('portfolio')}
+        activationKey={tabTicks.portfolio}
+        onTradeWithFund={() => {
+          setTradeDraft({
+            nonce: Date.now(),
+            symbol: '',
+            stockName: '',
+            exchange: 'NSE',
+            action: 'Buy',
+            quantity: '',
+            marketPrice: '',
+          });
+          handleSelectTradingTab('trade');
+        }}
         onSelectSell={(holding) => {
           setTradeDraft({
             nonce: Date.now(),

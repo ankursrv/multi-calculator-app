@@ -42,6 +42,94 @@ export async function deleteOrderReportEntry(userScope = 'guest', orderId) {
   return next;
 }
 
+export async function updatePendingOrderTrigger(
+  userScope = 'guest',
+  orderId,
+  updateOrTriggerPrice
+) {
+  const existing = await loadOrderReport(userScope);
+  const isObj =
+    updateOrTriggerPrice !== null && typeof updateOrTriggerPrice === 'object';
+  const rawTrigger = isObj
+    ? updateOrTriggerPrice.triggerPrice
+    : updateOrTriggerPrice;
+  const rawQty = isObj ? updateOrTriggerPrice.quantity : undefined;
+
+  const parsedTrigger = round2(rawTrigger);
+  const next = existing.map((ord) => {
+    if (ord.id !== orderId || ord.status !== 'Pending') return ord;
+
+    const nextQty =
+      rawQty !== undefined && Number.isFinite(Number(rawQty)) && Math.floor(Number(rawQty)) > 0
+        ? Math.floor(Number(rawQty))
+        : Math.max(1, Math.floor(Number(ord.quantity ?? ord.qty) || 1));
+
+    const liveCmp = round2(ord.marketPrice ?? ord.placedPrice ?? 0);
+    const hasValidStock = String(ord.symbol || '').trim() && ord.symbol !== 'N/A';
+    const hasValidQty = nextQty > 0;
+    const immediateMatch =
+      hasValidStock &&
+      hasValidQty &&
+      parsedTrigger > 0 &&
+      (liveCmp <= 0 || Math.abs(parsedTrigger - liveCmp) < 0.01);
+
+    if (immediateMatch) {
+      const execPx = liveCmp > 0 ? liveCmp : parsedTrigger;
+      return {
+        ...ord,
+        quantity: nextQty,
+        triggerPrice: parsedTrigger,
+        ordPrice: parsedTrigger,
+        status: 'Successful',
+        triggerDirection: 'MARKET',
+        executionPrice: execPx,
+        totalValue: round2(nextQty * execPx),
+        executedAt: Date.now(),
+      };
+    }
+
+    const triggerDirection =
+      parsedTrigger > 0 && liveCmp > 0
+        ? parsedTrigger < liveCmp
+          ? 'DOWN'
+          : 'UP'
+        : 'MARKET';
+
+    return {
+      ...ord,
+      quantity: nextQty,
+      triggerPrice: parsedTrigger,
+      ordPrice: parsedTrigger > 0 ? parsedTrigger : round2(ord.placedPrice ?? 0),
+      totalValue: round2(nextQty * (parsedTrigger > 0 ? parsedTrigger : liveCmp || 0)),
+      triggerDirection,
+    };
+  });
+
+  await saveOrderReport(userScope, next);
+  return next;
+}
+
+export function estimateTradeCharges({ quantity = 0, price = 0 }) {
+  const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+  const px = Math.max(0, Number(price) || 0);
+  const orderValue = round2(qty * px);
+
+  if (orderValue <= 0) {
+    return { orderValue: 0, estCharges: 0 };
+  }
+
+  // Approximate equity charges: STT (~0.1%) + exchange txn (~0.00345%) + GST (18% on txn)
+  const stt = orderValue * 0.001;
+  const exchangeTxn = orderValue * 0.0000345;
+  const gst = exchangeTxn * 0.18;
+  const estCharges = round2(stt + exchangeTxn + gst);
+
+  return {
+    orderValue,
+    estCharges,
+  };
+}
+
 /**
  * Builds a Trade Order summary record from the Trade Order form inputs.
  * No fields are mandatory; incomplete or untriggered limit orders stay 'Pending',
@@ -275,6 +363,17 @@ export function computeHoldingsFromOrders(orders = []) {
         isTodayProfit: todayPnl >= 0,
       };
     });
+}
+
+export function getAvailableHoldingQty(orders = [], symbol = '', exchange = 'NSE') {
+  const cleanSym = String(symbol || '').trim().toUpperCase();
+  if (!cleanSym) return 0;
+  const targetExch = exchange === 'BSE' ? 'BSE' : 'NSE';
+  const holdings = computeHoldingsFromOrders(orders);
+  const match = holdings.find(
+    (h) => h.symbol === cleanSym && h.exchange === targetExch
+  );
+  return match ? match.qty : 0;
 }
 
 /**
