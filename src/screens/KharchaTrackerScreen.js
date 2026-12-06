@@ -1128,7 +1128,6 @@ export default function KharchaTrackerScreen({ onBack }) {
               <Rect x="0" y="0" width="100%" height="100%" fill="url(#heroGlowBg)" />
             </Svg>
           </View>
-          <View pointerEvents="none" style={styles.heroTopHighlight} />
           <View pointerEvents="none" style={styles.heroGlowRing} />
 
           <View style={styles.heroInner}>
@@ -1215,8 +1214,12 @@ export default function KharchaTrackerScreen({ onBack }) {
                     </View>
 
                     <View style={styles.heroAmountsValCol}>
-                      <Text style={styles.heroStatValue}>{fmt(paidTotal)}</Text>
-                      <Text style={styles.heroStatValue}>{fmt(pendingTotal)}</Text>
+                      <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
+                        {fmt(paidTotal)}
+                      </Text>
+                      <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
+                        {fmt(pendingTotal)}
+                      </Text>
                     </View>
 
                     <View style={styles.heroAmountsCountCol}>
@@ -2580,14 +2583,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  heroTopHighlight: {
-    position: 'absolute',
-    top: 0,
-    left: 16,
-    right: 16,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
-  },
   heroGlowRing: {
     position: 'absolute',
     right: -32,
@@ -2650,6 +2645,7 @@ const styles = StyleSheet.create({
   },
   heroTotalWrap: {
     flex: 1,
+    flexBasis: 0,
     minWidth: 0,
     alignItems: 'flex-start',
     justifyContent: 'center',
@@ -3435,7 +3431,9 @@ const styles = StyleSheet.create({
 
   // ── Hero Breakdown & Settle Button ──
   heroStatsCol: {
-    flexShrink: 0,
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
     alignItems: 'flex-end',
   },
   heroAmountsGrid: {
