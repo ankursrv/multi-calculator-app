@@ -24,7 +24,6 @@ import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
 import {
   calcOrderLiveMetrics,
   deleteOrderReportEntry,
-  getAvailableHoldingQty,
   isOrderSuccessful,
   loadOrderReport,
   saveOrderReport,
@@ -140,17 +139,6 @@ export default function HoldingsModal({
 
     if (!trimmedQty || !Number.isFinite(parsedQty) || parsedQty <= 0) {
       nextErrors.quantity = 'Enter valid quantity';
-    } else if (isSellOrder) {
-      const held = getAvailableHoldingQty(
-        orders,
-        modifyOrder.symbol,
-        modifyOrder.exchange || 'NSE'
-      );
-      if (held <= 0) {
-        nextErrors.quantity = 'No held shares to sell';
-      } else if (parsedQty > held) {
-        nextErrors.quantity = `Only ${held} shares held`;
-      }
     }
 
     const trimmedTrigger = modifyTriggerVal.trim();
@@ -184,7 +172,7 @@ export default function HoldingsModal({
     setModifyQtyVal('');
     setModifyTriggerVal('');
     setModifyErrors({});
-  }, [modifyOrder, modifyQtyVal, modifyTriggerVal, orders, userScope]);
+  }, [modifyOrder, modifyQtyVal, modifyTriggerVal, userScope]);
 
   const requestCancelPendingOrder = useCallback((ord) => {
     setCancelTarget(ord);

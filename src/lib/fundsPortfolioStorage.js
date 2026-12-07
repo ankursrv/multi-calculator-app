@@ -129,7 +129,8 @@ export function computeTradeStats(orders = []) {
   let realizedPnl = 0;
   let buyCount = 0;
   let sellCount = 0;
-  let winningSells = 0;
+  let closedTrades = 0;
+  let winningClosed = 0;
 
   for (const ord of chronological) {
     const sym = String(ord.symbol || '').trim().toUpperCase();
@@ -149,35 +150,70 @@ export function computeTradeStats(orders = []) {
     const totalVal = ord.totalValue > 0 ? round2(ord.totalValue) : round2(qty * px);
 
     if (!posMap.has(key)) {
-      posMap.set(key, { qty: 0, cost: 0 });
+      posMap.set(key, { netQty: 0, avgPrice: 0 });
     }
     const pos = posMap.get(key);
 
     if (action === 'Buy') {
       buyCount += 1;
-      pos.qty += qty;
-      pos.cost = round2(pos.cost + totalVal);
+      if (pos.netQty < 0) {
+        // Covering an open Short position
+        const shortQty = Math.abs(pos.netQty);
+        const coverQty = Math.min(shortQty, qty);
+        const tradePnl = round2(coverQty * (pos.avgPrice - px));
+        realizedPnl = round2(realizedPnl + tradePnl);
+        closedTrades += 1;
+        if (tradePnl > 0) winningClosed += 1;
+
+        const remLong = qty - coverQty;
+        if (remLong > 0) {
+          pos.netQty = remLong;
+          pos.avgPrice = px;
+        } else {
+          pos.netQty += coverQty;
+          if (pos.netQty === 0) pos.avgPrice = 0;
+        }
+      } else {
+        const nextQty = pos.netQty + qty;
+        pos.avgPrice = nextQty > 0 ? (pos.netQty * pos.avgPrice + totalVal) / nextQty : 0;
+        pos.netQty = nextQty;
+      }
     } else {
       sellCount += 1;
-      const avgCost = pos.qty > 0 ? pos.cost / pos.qty : 0;
-      const matchedQty = Math.min(pos.qty, qty);
-      if (matchedQty > 0) {
-        const tradePnl = round2(matchedQty * (px - avgCost));
+      if (pos.netQty > 0) {
+        // Closing an open Long position
+        const closeQty = Math.min(pos.netQty, qty);
+        const tradePnl = round2(closeQty * (px - pos.avgPrice));
         realizedPnl = round2(realizedPnl + tradePnl);
-        if (tradePnl > 0) winningSells += 1;
-        pos.qty = Math.max(0, pos.qty - matchedQty);
-        pos.cost = pos.qty > 0 ? round2(Math.max(0, pos.cost - matchedQty * avgCost)) : 0;
+        closedTrades += 1;
+        if (tradePnl > 0) winningClosed += 1;
+
+        const remShort = qty - closeQty;
+        if (remShort > 0) {
+          pos.netQty = -remShort;
+          pos.avgPrice = px;
+        } else {
+          pos.netQty -= closeQty;
+          if (pos.netQty === 0) pos.avgPrice = 0;
+        }
+      } else {
+        // Opening or adding to a Short position
+        const prevShort = Math.abs(pos.netQty);
+        const nextShort = prevShort + qty;
+        pos.avgPrice = nextShort > 0 ? (prevShort * pos.avgPrice + totalVal) / nextShort : 0;
+        pos.netQty = -nextShort;
       }
     }
   }
 
   const pendingCount = orders.filter((o) => o?.status === 'Pending').length;
-  const winRate = sellCount > 0 ? round2((winningSells / sellCount) * 100) : 0;
+  const winRate = closedTrades > 0 ? round2((winningClosed / closedTrades) * 100) : 0;
 
   return {
     realizedPnl,
     buyCount,
     sellCount,
+    closedCount: closedTrades,
     executedCount: buyCount + sellCount,
     pendingCount,
     winRate,
@@ -194,7 +230,7 @@ export function buildPortfolioAnalytics(orders = [], addedCapital = 0) {
 
   const totalInvested = round2(holdings.reduce((acc, h) => acc + (h.totalInvested || 0), 0));
   const currentValue = round2(holdings.reduce((acc, h) => acc + (h.currentValue || 0), 0));
-  const unrealizedPnl = round2(currentValue - totalInvested);
+  const unrealizedPnl = round2(holdings.reduce((acc, h) => acc + (h.pnl || 0), 0));
   const unrealizedPct =
     totalInvested > 0 ? round2((unrealizedPnl / totalInvested) * 100) : 0;
   const todayPnl = round2(holdings.reduce((acc, h) => acc + (h.todayPnl || 0), 0));

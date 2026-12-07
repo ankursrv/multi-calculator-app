@@ -284,7 +284,7 @@ export function computeHoldingsFromOrders(orders = []) {
         (ord.entryPrice > 0 ? ord.entryPrice : null) ??
         0
     );
-    const buyOrderTotal =
+    const txTotal =
       ord.totalValue > 0 ? round2(ord.totalValue) : round2(qty * px);
     const liveCmp = round2(ord.marketPrice ?? px);
     const prevClose = round2(ord.previousClose ?? 0);
@@ -298,6 +298,7 @@ export function computeHoldingsFromOrders(orders = []) {
         symbol: sym,
         exchange: exch,
         stockName: ord.stockName || sym,
+        netQty: 0,
         qty: 0,
         avgBuyPrice: 0,
         totalInvested: 0,
@@ -317,43 +318,90 @@ export function computeHoldingsFromOrders(orders = []) {
       pos.dayChangePct = ordDayChangePct;
     }
     if (ord.stockName && ord.stockName !== sym) pos.stockName = ord.stockName;
+    if (txTime > pos.lastBuyAt) pos.lastBuyAt = txTime;
 
     if (action === 'Buy') {
-      const nextInvested = pos.totalInvested + buyOrderTotal;
-      const nextQty = pos.qty + qty;
-      pos.qty = nextQty;
-      pos.totalInvested = round2(nextInvested);
-      pos.avgBuyPrice = nextQty > 0 ? round2(nextInvested / nextQty) : 0;
-      if (txTime > pos.lastBuyAt) pos.lastBuyAt = txTime;
+      if (pos.netQty >= 0) {
+        const nextQty = pos.netQty + qty;
+        const nextCost = pos.totalInvested + txTotal;
+        pos.netQty = nextQty;
+        pos.qty = nextQty;
+        pos.totalInvested = round2(nextCost);
+        pos.avgBuyPrice = nextQty > 0 ? round2(nextCost / nextQty) : 0;
+      } else {
+        const shortQty = Math.abs(pos.netQty);
+        const coverQty = Math.min(shortQty, qty);
+        const remainingShort = shortQty - coverQty;
+        const leftoverLong = qty - coverQty;
+
+        if (leftoverLong > 0) {
+          pos.netQty = leftoverLong;
+          pos.qty = leftoverLong;
+          pos.avgBuyPrice = px;
+          pos.totalInvested = round2(leftoverLong * px);
+        } else {
+          pos.netQty = -remainingShort;
+          pos.qty = remainingShort;
+          pos.totalInvested =
+            remainingShort > 0 ? round2(remainingShort * pos.avgBuyPrice) : 0;
+          pos.avgBuyPrice = remainingShort > 0 ? pos.avgBuyPrice : 0;
+        }
+      }
+    } else if (pos.netQty > 0) {
+      const closeQty = Math.min(pos.netQty, qty);
+      const remainingLong = pos.netQty - closeQty;
+      const extraShort = qty - closeQty;
+
+      if (extraShort > 0) {
+        pos.netQty = -extraShort;
+        pos.qty = extraShort;
+        pos.avgBuyPrice = px;
+        pos.totalInvested = round2(extraShort * px);
+      } else {
+        pos.netQty = remainingLong;
+        pos.qty = remainingLong;
+        pos.totalInvested =
+          remainingLong > 0 ? round2(remainingLong * pos.avgBuyPrice) : 0;
+        pos.avgBuyPrice = remainingLong > 0 ? pos.avgBuyPrice : 0;
+      }
     } else {
-      const prevQty = pos.qty;
-      const soldQty = Math.min(prevQty, qty);
-      const nextQty = Math.max(0, prevQty - soldQty);
-      const soldCost = prevQty > 0 ? (pos.totalInvested * soldQty) / prevQty : 0;
-      pos.qty = nextQty;
-      pos.totalInvested = nextQty > 0 ? round2(Math.max(0, pos.totalInvested - soldCost)) : 0;
-      pos.avgBuyPrice = nextQty > 0 ? round2(pos.totalInvested / nextQty) : 0;
+      const prevShort = Math.abs(pos.netQty);
+      const nextShort = prevShort + qty;
+      const nextCost = pos.totalInvested + txTotal;
+      pos.netQty = -nextShort;
+      pos.qty = nextShort;
+      pos.totalInvested = round2(nextCost);
+      pos.avgBuyPrice = nextShort > 0 ? round2(nextCost / nextShort) : 0;
     }
   }
 
   return Array.from(map.values())
-    .filter((h) => h.qty > 0)
+    .filter((h) => h.netQty !== 0)
     .sort((a, b) => (b.lastBuyAt || 0) - (a.lastBuyAt || 0))
     .map((h) => {
-      const currentVal = round2(h.qty * (h.livePrice || h.avgBuyPrice));
-      const pnl = round2(currentVal - h.totalInvested);
+      const isShort = h.netQty < 0;
+      const absQty = Math.abs(h.netQty);
+      const livePx = h.livePrice || h.avgBuyPrice;
+      const currentVal = round2(absQty * livePx);
+      const pnl = isShort
+        ? round2(h.totalInvested - currentVal)
+        : round2(currentVal - h.totalInvested);
       const pnlPct = h.totalInvested > 0 ? round2((pnl / h.totalInvested) * 100) : 0;
       const prevClose = round2(h.previousClose || 0);
       const hasPrevClose = prevClose > 0 && h.livePrice > 0;
-      const dayDiffPerShare = hasPrevClose
+      const rawDayDiff = hasPrevClose
         ? h.livePrice - prevClose
         : round2(h.dayChange || 0);
-      const todayPnl = round2(h.qty * dayDiffPerShare);
+      const dayDiffPerShare = isShort ? -rawDayDiff : rawDayDiff;
+      const todayPnl = round2(absQty * dayDiffPerShare);
       const todayPnlPct = hasPrevClose
         ? round2((dayDiffPerShare / prevClose) * 100)
-        : round2(h.dayChangePct || 0);
+        : round2(isShort ? -(h.dayChangePct || 0) : h.dayChangePct || 0);
       return {
         ...h,
+        qty: absQty,
+        isShort,
+        positionType: isShort ? 'SHORT' : 'LONG',
         currentValue: currentVal,
         pnl,
         pnlPct,
@@ -373,7 +421,7 @@ export function getAvailableHoldingQty(orders = [], symbol = '', exchange = 'NSE
   const match = holdings.find(
     (h) => h.symbol === cleanSym && h.exchange === targetExch
   );
-  return match ? match.qty : 0;
+  return match && match.netQty > 0 ? match.netQty : 0;
 }
 
 /**

@@ -822,11 +822,11 @@ export default function PortfolioModal({
                   <View style={styles.statCell}>
                     <Text style={styles.statLabel}>Win Rate</Text>
                     <Text style={[styles.statVal, { color: '#38BDF8' }]}>
-                      {selectedEntry.stats.sellCount > 0
+                      {selectedEntry.stats.closedCount > 0
                         ? `${selectedEntry.stats.winRate.toFixed(1)}%`
                         : '--'}
                     </Text>
-                    <Text style={styles.statHint}>Closed sells</Text>
+                    <Text style={styles.statHint}>Closed trades</Text>
                   </View>
                   <View style={styles.statCell}>
                     <Text style={styles.statLabel}>Active Stocks</Text>
@@ -919,11 +919,18 @@ export default function PortfolioModal({
                   <View key={h.key} style={styles.itemCard}>
                     <View style={styles.itemTopRow}>
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.itemTitle}>
-                          {h.symbol} <Text style={styles.itemSub}>· {h.exchange}</Text>
-                        </Text>
+                        <View style={styles.heroTitleRow}>
+                          <Text style={styles.itemTitle}>
+                            {h.symbol} <Text style={styles.itemSub}>· {h.exchange}</Text>
+                          </Text>
+                          {h.isShort ? (
+                            <View style={styles.shortBadge}>
+                              <Text style={styles.shortBadgeText}>SHORT</Text>
+                            </View>
+                          ) : null}
+                        </View>
                         <Text style={styles.itemName} numberOfLines={1}>
-                          Qty {h.qty} · Avg ₹{h.avgBuyPrice.toFixed(2)}
+                          Qty {h.qty} · {h.isShort ? 'Short' : 'Avg'} ₹{h.avgBuyPrice.toFixed(2)}
                         </Text>
                       </View>
                       <View style={{ alignItems: 'flex-end' }}>
@@ -945,11 +952,13 @@ export default function PortfolioModal({
                       </Text>
                       {onSelectSell ? (
                         <TouchableOpacity
-                          style={styles.sellMiniBtn}
+                          style={[styles.sellMiniBtn, h.isShort && styles.coverMiniBtn]}
                           onPress={() => onSelectSell(h)}
                           activeOpacity={0.8}
                         >
-                          <Text style={styles.sellMiniText}>Sell</Text>
+                          <Text style={[styles.sellMiniText, h.isShort && styles.coverMiniText]}>
+                            {h.isShort ? 'Cover (Buy)' : 'Sell'}
+                          </Text>
                         </TouchableOpacity>
                       ) : null}
                     </View>
@@ -2041,6 +2050,27 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '800',
     color: '#FB7185',
+  },
+  coverMiniBtn: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: 'rgba(52, 211, 153, 0.4)',
+  },
+  coverMiniText: {
+    color: '#34D399',
+  },
+  shortBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+    backgroundColor: 'rgba(244, 63, 94, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 113, 133, 0.35)',
+  },
+  shortBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#FB7185',
+    letterSpacing: 0.4,
   },
   fundRowActions: {
     flexDirection: 'row',

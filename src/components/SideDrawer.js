@@ -628,7 +628,7 @@ const SideDrawer = forwardRef(function SideDrawer(
             symbol: holding.symbol,
             stockName: holding.stockName,
             exchange: holding.exchange || 'NSE',
-            action: 'Sell',
+            action: holding.isShort ? 'Buy' : 'Sell',
             quantity: holding.qty,
             marketPrice: holding.livePrice > 0 ? holding.livePrice : holding.avgBuyPrice,
           });
@@ -664,7 +664,7 @@ const SideDrawer = forwardRef(function SideDrawer(
             symbol: holding.symbol,
             stockName: holding.stockName,
             exchange: holding.exchange || 'NSE',
-            action: 'Sell',
+            action: holding.isShort ? 'Buy' : 'Sell',
             quantity: holding.qty,
             marketPrice: holding.livePrice > 0 ? holding.livePrice : holding.avgBuyPrice,
           });

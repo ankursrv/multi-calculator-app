@@ -237,17 +237,6 @@ export default function PaperTradingModal({
     const parsedQty = Math.floor(Number(quantity));
     if (!quantity.trim() || !Number.isFinite(parsedQty) || parsedQty <= 0) {
       nextErrors.quantity = 'Enter valid quantity';
-    } else if (action === 'Sell' && cleanSym) {
-      const held = getAvailableHoldingQty(
-        existingOrders,
-        cleanSym,
-        selectedStock?.detectedExchange || 'NSE'
-      );
-      if (held <= 0) {
-        nextErrors.quantity = 'No held shares to sell';
-      } else if (parsedQty > held) {
-        nextErrors.quantity = `Only ${held} shares held`;
-      }
     }
 
     const parsedPrice = Number(marketPrice);
@@ -346,7 +335,6 @@ export default function PaperTradingModal({
     quantity,
     marketPrice,
     triggerPrice,
-    existingOrders,
     userScope,
     handleClearForm,
     onOpenOrderReport,
@@ -536,7 +524,9 @@ export default function PaperTradingModal({
                 <View style={styles.labelWithLoader}>
                   <Text style={styles.fieldLabel}>Quantity</Text>
                   {action === 'Sell' && activeSym ? (
-                    <Text style={styles.heldHintText}>Avail: {availableHeldQty}</Text>
+                    <Text style={styles.heldHintText}>
+                      {availableHeldQty > 0 ? `Avail: ${availableHeldQty}` : 'Short Sell'}
+                    </Text>
                   ) : null}
                 </View>
                 <View
