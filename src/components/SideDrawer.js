@@ -601,6 +601,7 @@ const SideDrawer = forwardRef(function SideDrawer(
         visible={modalStack.includes('trade')}
         onClose={popTopModal}
         onOpenOrderReport={() => handleSelectTradingTab('report')}
+        onOpenHoldings={() => handleSelectTradingTab('holdings')}
         initialDraft={tradeDraft}
         disableBackHandler={activeModal !== 'trade'}
         layerIndex={stackLayerOf('trade')}

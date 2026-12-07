@@ -26,6 +26,7 @@ import {
   buildTradeOrderRecord,
   estimateTradeCharges,
   getAvailableHoldingQty,
+  isOrderSuccessful,
   loadOrderReport,
 } from '../lib/paperTradingStorage';
 import { getActiveFund } from '../lib/fundsPortfolioStorage';
@@ -45,6 +46,7 @@ export default function PaperTradingModal({
   visible,
   onClose,
   onOpenOrderReport,
+  onOpenHoldings,
   initialDraft = null,
   disableBackHandler = false,
   layerIndex = 0,
@@ -323,8 +325,14 @@ export default function PaperTradingModal({
     handleClearForm();
     setPlacingOrder(false);
 
-    if (typeof onOpenOrderReport === 'function') {
-      onOpenOrderReport();
+    if (isOrderSuccessful(record)) {
+      if (typeof onOpenOrderReport === 'function') {
+        onOpenOrderReport();
+      } else {
+        onClose();
+      }
+    } else if (typeof onOpenHoldings === 'function') {
+      onOpenHoldings();
     } else {
       onClose();
     }
@@ -338,6 +346,7 @@ export default function PaperTradingModal({
     userScope,
     handleClearForm,
     onOpenOrderReport,
+    onOpenHoldings,
     onClose,
   ]);
 
