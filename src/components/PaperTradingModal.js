@@ -257,7 +257,12 @@ export default function PaperTradingModal({
     if (trimmedTrigger.length > 0) {
       if (!Number.isFinite(parsedTrigger) || parsedTrigger <= 0) {
         nextErrors.triggerPrice = 'Enter valid trigger price';
-      } else if (Number.isFinite(parsedPrice) && parsedPrice > 0 && parsedTrigger < parsedPrice) {
+      } else if (
+        action === 'Sell' &&
+        Number.isFinite(parsedPrice) &&
+        parsedPrice > 0 &&
+        parsedTrigger < parsedPrice
+      ) {
         nextErrors.triggerPrice = 'Must be >= Market Price';
       }
     }
@@ -299,7 +304,7 @@ export default function PaperTradingModal({
       }
     }
 
-    if (hasTrigger && livePriceToUse > 0 && parsedTrigger < livePriceToUse) {
+    if (action === 'Sell' && hasTrigger && livePriceToUse > 0 && parsedTrigger < livePriceToUse) {
       setPlacingOrder(false);
       setFieldErrors({ triggerPrice: 'Must be >= Market Price' });
       return;
@@ -506,6 +511,7 @@ export default function PaperTradingModal({
                             setAction(opt);
                             setActionDropdownOpen(false);
                             clearFieldError('quantity');
+                            clearFieldError('triggerPrice');
                           }}
                           activeOpacity={0.8}
                         >

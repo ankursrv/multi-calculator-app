@@ -159,7 +159,12 @@ export default function HoldingsModal({
 
     if (!trimmedTrigger || !Number.isFinite(parsedTrigger) || parsedTrigger <= 0) {
       nextErrors.triggerPrice = 'Enter valid trigger price';
-    } else if (Number.isFinite(liveCmp) && liveCmp > 0 && parsedTrigger < liveCmp) {
+    } else if (
+      isSellOrder &&
+      Number.isFinite(liveCmp) &&
+      liveCmp > 0 &&
+      parsedTrigger < liveCmp
+    ) {
       nextErrors.triggerPrice = 'Must be >= Market Price';
     }
 
@@ -460,7 +465,9 @@ export default function HoldingsModal({
             </View>
 
             <Text style={styles.modifyHintText}>
-              Set Trigger equal to Market Price to execute immediately, or higher to stay pending.
+              {(modifyOrder?.action || (modifyOrder?.side === 'SELL' ? 'Sell' : 'Buy')) === 'Sell'
+                ? 'Set Trigger equal to Market Price to execute immediately, or higher to stay pending.'
+                : 'Set Trigger equal to Market Price to execute immediately, or lower/higher to stay pending.'}
             </Text>
 
             <View style={styles.modifyBtnRow}>
