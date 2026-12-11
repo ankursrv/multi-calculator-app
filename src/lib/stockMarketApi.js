@@ -11,9 +11,11 @@ import {
 
 const OVERVIEW_CACHE_KEY = '@stock_market_overview_v2';
 const CHART_CACHE_PREFIX = '@stock_chart_cache_v2_';
-const OVERVIEW_TTL_MS = 60 * 1000; // 1 min cache for overview
-const CHART_TTL_MS = 2 * 60 * 1000; // 2 min cache per symbol
+const OVERVIEW_TTL_MS = 15 * 1000; // 15s cache for full overview scan
+const CHART_TTL_MS = 15 * 1000; // 15s cache for 1Y chart bars
 const REQUEST_TIMEOUT_MS = 10000;
+const FAST_QUOTE_TIMEOUT_MS = 4000;
+export const LIVE_TICK_INTERVAL_MS = 800; // Sub-second (800ms) live refresh
 
 const memoryChartCache = new Map();
 const resolvedMcIdCache = new Map();
@@ -22,10 +24,13 @@ function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   return fetch(url, {
+    cache: 'no-store',
     ...options,
     signal: controller ? controller.signal : undefined,
     headers: {
       Accept: 'application/json',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
       ...(options.headers || {}),
     },
   }).finally(() => {
@@ -138,8 +143,8 @@ async function resolveMoneycontrolId(symbolOrQuery, providedMcId = '') {
  * Fetches CORS-safe live Index quote (NIFTY 50 or SENSEX) from Moneycontrol pricefeed.
  */
 async function fetchMoneycontrolIndex(indexMeta) {
-  const url = `https://priceapi.moneycontrol.com/pricefeed/notapplicable/inidicesindia/${indexMeta.mcIndexId}`;
-  const res = await fetchWithTimeout(url);
+  const url = `https://priceapi.moneycontrol.com/pricefeed/notapplicable/inidicesindia/${indexMeta.mcIndexId}?t=${Date.now()}`;
+  const res = await fetchWithTimeout(url, {}, FAST_QUOTE_TIMEOUT_MS);
   if (!res.ok) throw new Error(`Index HTTP ${res.status}`);
   const json = await res.json();
   const d = json?.data;
@@ -179,7 +184,7 @@ async function fetchMoneycontrolStockAndHistory(cleanSymbol, exchange = 'NSE', m
   const exChart = exchange === 'BSE' ? 'B' : 'N';
   const quoteUrl = `https://priceapi.moneycontrol.com/pricefeed/${exPath}/equitycash/${encodeURIComponent(
     mcId
-  )}`;
+  )}?t=${Date.now()}`;
   const chartUrl = `https://www.moneycontrol.com/mc/widget/basicchart/get_chart_value?classic=true&sc_did=${encodeURIComponent(
     mcId
   )}&dur=1yr&ex=${exChart}`;
@@ -372,9 +377,9 @@ async function fetchYahooNativeFallback(rawSymbol, exchange, range = '1y', inter
   for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
     const url = `https://${host}/v8/finance/chart/${encodeURIComponent(
       yahooSym
-    )}?range=${range}&interval=${interval}&includePrePost=false`;
+    )}?range=${range}&interval=${interval}&includePrePost=false&_=${Date.now()}`;
     try {
-      const res = await fetchWithTimeout(url);
+      const res = await fetchWithTimeout(url, {}, FAST_QUOTE_TIMEOUT_MS);
       if (!res.ok) continue;
       const json = await res.json();
       const parsed = parseYahooChartResponse(json, clean, exchange);
@@ -384,6 +389,145 @@ async function fetchYahooNativeFallback(rawSymbol, exchange, range = '1y', inter
     }
   }
   return null;
+}
+
+/**
+ * Fetches lightweight real-time quote (no 1Y bars) for sub-second polling.
+ * On Native (Android/iOS): runs Yahoo (NSE/BSE exchange feed matching Google Finance)
+ * and cache-busted Moneycontrol feed in parallel, picking Yahoo when fresh.
+ * On Web: uses cache-busted CORS-safe Moneycontrol pricefeed.
+ */
+export async function fetchFastLiveQuote(
+  rawSymbol,
+  exchange = 'NSE',
+  { mcId = '' } = {}
+) {
+  const clean = stripExchangeSuffix(rawSymbol);
+  if (!clean) {
+    return { symbol: '', exchange, error: true, price: 0 };
+  }
+
+  const exPath = exchange === 'BSE' ? 'bse' : 'nse';
+  const resolvedId = await resolveMoneycontrolId(clean, mcId);
+
+  const mcPromise = resolvedId
+    ? (async () => {
+        try {
+          const url = `https://priceapi.moneycontrol.com/pricefeed/${exPath}/equitycash/${encodeURIComponent(
+            resolvedId
+          )}?t=${Date.now()}`;
+          const res = await fetchWithTimeout(url, {}, FAST_QUOTE_TIMEOUT_MS);
+          if (!res.ok) return null;
+          const json = await res.json();
+          const q = json?.data;
+          const price = toNum(q?.pricecurrent, 0);
+          if (price <= 0) return null;
+          const previousClose = toNum(q?.priceprevclose, price);
+          const change = toNum(q?.pricechange, price - previousClose);
+          const changePct = toNum(
+            q?.pricepercentchange,
+            previousClose > 0 ? (change / previousClose) * 100 : 0
+          );
+          return {
+            symbol: clean,
+            mcId: resolvedId,
+            exchange,
+            name: q?.SC_FULLNM || findStockMeta(clean).name || clean,
+            price,
+            open: toNum(q?.OPN, price),
+            previousClose,
+            change,
+            changePct,
+            dayHigh: toNum(q?.HP, price),
+            dayLow: toNum(q?.LP, price),
+            volume: Math.round(toNum(q?.VOL, 0)),
+            marketTime: Date.now(),
+            fetchedAt: Date.now(),
+            error: false,
+          };
+        } catch (_e) {
+          return null;
+        }
+      })()
+    : Promise.resolve(null);
+
+  const yahooPromise =
+    Platform.OS !== 'web'
+      ? fetchYahooNativeFallback(clean, exchange, '1d', '1m').catch(() => null)
+      : Promise.resolve(null);
+
+  const [yahooRes, mcRes] = await Promise.all([yahooPromise, mcPromise]);
+  // Yahoo NSE/BSE feed matches Google Finance directly on Native; fallback cleanly to Moneycontrol
+  const chosen =
+    yahooRes && yahooRes.price > 0
+      ? {
+          ...yahooRes,
+          mcId: resolvedId || '',
+        }
+      : mcRes;
+
+  if (chosen && chosen.price > 0) {
+    // Sync price updates into any in-memory chart cache for this symbol+exchange
+    for (const [key, cached] of memoryChartCache.entries()) {
+      if (key.startsWith(`${clean}_${exchange}_`) && cached) {
+        const nextBars = Array.isArray(cached.bars) && cached.bars.length > 0
+          ? [
+              ...cached.bars.slice(0, -1),
+              {
+                ...cached.bars[cached.bars.length - 1],
+                close: chosen.price,
+                high: Math.max(cached.bars[cached.bars.length - 1].high, chosen.dayHigh || chosen.price, chosen.price),
+                low: Math.min(cached.bars[cached.bars.length - 1].low, chosen.dayLow || chosen.price, chosen.price),
+                volume: chosen.volume > 0 ? chosen.volume : cached.bars[cached.bars.length - 1].volume,
+              },
+            ]
+          : cached.bars;
+        memoryChartCache.set(key, {
+          ...cached,
+          price: chosen.price,
+          previousClose: chosen.previousClose || cached.previousClose,
+          change: chosen.change,
+          changePct: chosen.changePct,
+          dayHigh: chosen.dayHigh || cached.dayHigh,
+          dayLow: chosen.dayLow || cached.dayLow,
+          volume: chosen.volume || cached.volume,
+          fetchedAt: Date.now(),
+          bars: nextBars,
+        });
+      }
+    }
+    return chosen;
+  }
+
+  return { symbol: clean, exchange, error: true, price: 0 };
+}
+
+/**
+ * Fetches live NIFTY 50 & SENSEX index quotes only (for sub-second index ticks).
+ */
+export async function fetchFastLiveIndices() {
+  return Promise.all(
+    INDIAN_INDICES.map(async (meta) => {
+      const yahooPromise =
+        Platform.OS !== 'web'
+          ? fetchYahooNativeFallback(meta.yahooSymbol, meta.exchange, '1d', '1m').catch(() => null)
+          : Promise.resolve(null);
+      const mcPromise = fetchMoneycontrolIndex(meta).catch(() => null);
+      const [yIdx, mcIdx] = await Promise.all([yahooPromise, mcPromise]);
+      if (yIdx && yIdx.price > 0) {
+        return {
+          ...meta,
+          ...yIdx,
+          advances: mcIdx?.advances || 0,
+          declines: mcIdx?.declines || 0,
+          error: false,
+          isStale: false,
+        };
+      }
+      if (mcIdx && mcIdx.price > 0) return mcIdx;
+      return { ...meta, price: null, change: 0, changePct: 0, error: true };
+    })
+  );
 }
 
 /**
@@ -412,7 +556,40 @@ export async function fetchStockQuoteAndHistory(
 
   try {
     if (!rawSymbol.startsWith('^')) {
-      liveData = await fetchMoneycontrolStockAndHistory(clean, exchange, mcId);
+      const [mcData, yahooLive] = await Promise.all([
+        fetchMoneycontrolStockAndHistory(clean, exchange, mcId),
+        Platform.OS !== 'web'
+          ? fetchYahooNativeFallback(rawSymbol, exchange, range, interval).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      liveData = mcData;
+      if (yahooLive && yahooLive.price > 0) {
+        if (!liveData || liveData.bars.length < 30) {
+          liveData = yahooLive;
+        } else {
+          // Overlay exact Yahoo regularMarketPrice (Google Finance matched) on Moneycontrol bars
+          const lastBar = liveData.bars[liveData.bars.length - 1];
+          liveData = {
+            ...liveData,
+            price: yahooLive.price,
+            previousClose: yahooLive.previousClose || liveData.previousClose,
+            change: yahooLive.change,
+            changePct: yahooLive.changePct,
+            dayHigh: Math.max(yahooLive.dayHigh || yahooLive.price, liveData.dayHigh || yahooLive.price),
+            dayLow: Math.min(yahooLive.dayLow || yahooLive.price, liveData.dayLow || yahooLive.price),
+            volume: yahooLive.volume || liveData.volume,
+            bars: [
+              ...liveData.bars.slice(0, -1),
+              {
+                ...lastBar,
+                close: yahooLive.price,
+                high: Math.max(lastBar.high, yahooLive.price),
+                low: Math.min(lastBar.low, yahooLive.price),
+              },
+            ],
+          };
+        }
+      }
     }
   } catch (err) {
     lastError = err;
@@ -485,6 +662,22 @@ async function mapWithConcurrency(items, concurrency, fn) {
   return results;
 }
 
+export async function fetchFastQuotesBatch(symbols = [], exchange = 'NSE') {
+  const unique = Array.from(
+    new Set(
+      (symbols || [])
+        .map((s) => stripExchangeSuffix(s))
+        .filter(Boolean)
+    )
+  );
+  if (unique.length === 0) return [];
+  const results = await mapWithConcurrency(unique, 6, (sym) => {
+    const meta = findStockMeta(sym);
+    return fetchFastLiveQuote(sym, exchange, { mcId: meta.mcId });
+  });
+  return results.filter((q) => q && !q.error && q.price > 0);
+}
+
 /**
  * Fetches Market Overview (NIFTY 50, SENSEX, Top Gainers, Top Losers, Most Active,
  * and full OHLCV-backed snapshots for the automated Stock Scanner).
@@ -510,20 +703,8 @@ export async function fetchMarketOverview(
   }
 
   try {
-    // 1. Live NIFTY 50 & SENSEX (CORS-enabled Moneycontrol indices + Native Yahoo fallback)
-    const indexResults = await Promise.all(
-      INDIAN_INDICES.map(async (meta) => {
-        try {
-          return await fetchMoneycontrolIndex(meta);
-        } catch (_e) {
-          const yIdx = await fetchYahooNativeFallback(meta.yahooSymbol, meta.exchange, '1mo', '1d');
-          if (yIdx && yIdx.price > 0) {
-            return { ...meta, ...yIdx, error: false, isStale: false };
-          }
-          return { ...meta, price: null, change: 0, changePct: 0, error: true };
-        }
-      })
-    );
+    // 1. Live NIFTY 50 & SENSEX (Yahoo NSE/BSE matched on Native + cache-busted Moneycontrol)
+    const indexResults = await fetchFastLiveIndices();
 
     // 2. Live universe stocks with 1Y OHLCV bars for Movers + Automated Scanner
     const rawQuotes = await mapWithConcurrency(

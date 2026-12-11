@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   ScrollView,
   StyleSheet,
@@ -17,12 +18,15 @@ import { HIT_SLOP } from '../theme/touch';
 import DrawerSlideModal from './DrawerSlideModal';
 import PlaceOrderButton from './PlaceOrderButton';
 import { useAuth } from '../context/AuthContext';
+import { usePriceAlerts } from '../context/PriceAlertContext';
 import {
-  fetchStockQuoteAndHistory,
+  fetchFastLiveQuote,
+  LIVE_TICK_INTERVAL_MS,
   searchIndianStocks,
 } from '../lib/stockMarketApi';
 import {
   appendOrderReport,
+  buildTradeLifecycle,
   buildTradeOrderRecord,
   estimateTradeCharges,
   getAvailableHoldingQty,
@@ -54,11 +58,13 @@ export default function PaperTradingModal({
 }) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
+  const { openAlertsModal, activeAlertCount, checkPriceAgainstAlerts } = usePriceAlerts();
 
   // Stock Search + Autocomplete List
   const [stockQuery, setStockQuery] = useState('');
   const [selectedStock, setSelectedStock] = useState(null); // { symbol, name, mcId, detectedExchange }
   const [stockSuggestions, setStockSuggestions] = useState([]);
+  const [stockSuggestionQuotes, setStockSuggestionQuotes] = useState({});
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [searchingStocks, setSearchingStocks] = useState(false);
 
@@ -67,6 +73,7 @@ export default function PaperTradingModal({
   const [actionDropdownOpen, setActionDropdownOpen] = useState(false);
   const [quantity, setQuantity] = useState('');
   const [marketPrice, setMarketPrice] = useState('');
+  const [priceManualEdited, setPriceManualEdited] = useState(false);
   const [loadingPrice, setLoadingPrice] = useState(false);
   const [triggerPrice, setTriggerPrice] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
@@ -146,10 +153,12 @@ export default function PaperTradingModal({
     setActionDropdownOpen(false);
     setQuantity(initialDraft.quantity ? String(initialDraft.quantity) : '');
     setMarketPrice(initialDraft.marketPrice ? String(initialDraft.marketPrice) : '');
+    setPriceManualEdited(false);
     setTriggerPrice('');
     setFieldErrors({});
     setShowSuggestions(false);
     setStockSuggestions([]);
+    setStockSuggestionQuotes({});
   }
 
   // Live stock list search while typing in "Stock"
@@ -171,8 +180,30 @@ export default function PaperTradingModal({
         detectedExchange: isBseCode || item.bseCode === trimmed ? 'BSE' : 'NSE',
       }));
       setStockSuggestions(enriched);
+      setStockSuggestionQuotes({});
       setShowSuggestions(true);
       setSearchingStocks(false);
+
+      enriched.forEach(async (item) => {
+        const quoteKey = `${item.symbol}_${item.detectedExchange}`;
+        let quote = null;
+        try {
+          const result = await fetchFastLiveQuote(
+            item.symbol,
+            item.detectedExchange,
+            { mcId: item.mcId || '' }
+          );
+          if (result && !result.error && result.price > 0) quote = result;
+        } catch (_error) {
+          // Keep the suggestion visible when a live quote is unavailable.
+        }
+        if (alive) {
+          setStockSuggestionQuotes((previous) => ({
+            ...previous,
+            [quoteKey]: quote,
+          }));
+        }
+      });
     }, 180);
 
     return () => {
@@ -186,26 +217,62 @@ export default function PaperTradingModal({
     if (!stockItem?.symbol) return;
     const targetExch = stockItem.detectedExchange || 'NSE';
     setLoadingPrice(true);
-    const quote = await fetchStockQuoteAndHistory(stockItem.symbol, targetExch, {
-      range: '1mo',
-      interval: '1d',
-      forceRefresh: true,
+    const quote = await fetchFastLiveQuote(stockItem.symbol, targetExch, {
       mcId: stockItem.mcId || '',
     });
     setLoadingPrice(false);
     if (quote && !quote.error && quote.price > 0) {
       setMarketPrice(String(quote.price));
       clearFieldError('price');
+      checkPriceAgainstAlerts(stockItem.symbol, targetExch, quote.price);
     }
-  }, [clearFieldError]);
+  }, [clearFieldError, checkPriceAgainstAlerts]);
+
+  // Sub-second (800ms) live CMP refresh while a stock is selected in Trade Order
+  useEffect(() => {
+    if (!visible || !selectedStock?.symbol || priceManualEdited) return undefined;
+    let alive = true;
+    let timerId = null;
+
+    const tick = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        const q = await fetchFastLiveQuote(
+          selectedStock.symbol,
+          selectedStock.detectedExchange || 'NSE',
+          { mcId: selectedStock.mcId || '' }
+        );
+        if (!alive) return;
+        if (q && !q.error && q.price > 0) {
+          setMarketPrice(String(q.price));
+          checkPriceAgainstAlerts(
+            selectedStock.symbol,
+            selectedStock.detectedExchange || 'NSE',
+            q.price
+          );
+        }
+      }
+      if (alive) {
+        timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+      }
+    };
+
+    timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+    return () => {
+      alive = false;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [visible, selectedStock, priceManualEdited, checkPriceAgainstAlerts]);
 
   const handleSelectStock = useCallback(
     (item) => {
       setSelectedStock(item);
       setStockQuery(item.symbol);
+      setPriceManualEdited(false);
       clearFieldError('stock');
       setShowSuggestions(false);
       setStockSuggestions([]);
+      setStockSuggestionQuotes({});
       loadStockMarketPrice(item);
     },
     [loadStockMarketPrice, clearFieldError]
@@ -215,11 +282,13 @@ export default function PaperTradingModal({
     setStockQuery('');
     setSelectedStock(null);
     setStockSuggestions([]);
+    setStockSuggestionQuotes({});
     setShowSuggestions(false);
     setAction('Buy');
     setActionDropdownOpen(false);
     setQuantity('');
     setMarketPrice('');
+    setPriceManualEdited(false);
     setTriggerPrice('');
     setFieldErrors({});
   }, []);
@@ -278,10 +347,7 @@ export default function PaperTradingModal({
     // Fetch live price if Trigger Price is blank or Market Price hasn't been populated yet
     if ((!hasTrigger || livePriceToUse <= 0) && sym) {
       try {
-        const quote = await fetchStockQuoteAndHistory(sym, targetExchange, {
-          range: '1mo',
-          interval: '1d',
-          forceRefresh: true,
+        const quote = await fetchFastLiveQuote(sym, targetExchange, {
           mcId: selectedStock?.mcId || '',
         });
         if (quote && !quote.error && quote.price > 0) {
@@ -320,12 +386,16 @@ export default function PaperTradingModal({
       fundName: activeFund?.name || '',
     };
 
-    await appendOrderReport(userScope, record);
+    const existingBefore = await loadOrderReport(userScope);
+    const beforeExecCount = buildTradeLifecycle(existingBefore).executedReports.length;
+    const nextAfter = await appendOrderReport(userScope, record);
+    const afterExecCount = buildTradeLifecycle(nextAfter).executedReports.length;
+    const completedCycleNow = isOrderSuccessful(record) && afterExecCount > beforeExecCount;
 
     handleClearForm();
     setPlacingOrder(false);
 
-    if (isOrderSuccessful(record)) {
+    if (completedCycleNow) {
       if (typeof onOpenOrderReport === 'function') {
         onOpenOrderReport();
       } else {
@@ -383,6 +453,30 @@ export default function PaperTradingModal({
               NSE &amp; BSE · Buy / Sell Execution
             </Text>
           </View>
+
+          <TouchableOpacity
+            onPress={() =>
+              openAlertsModal({
+                symbol: activeSym,
+                stockName: selectedStock?.name || activeSym,
+                exchange: activeExchange,
+                mcId: selectedStock?.mcId || '',
+                marketPrice: Number(marketPrice) || 0,
+              })
+            }
+            style={styles.headerBtn}
+            hitSlop={HIT_SLOP}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="notifications-outline" size={19} color="#34D399" />
+            {activeAlertCount > 0 && (
+              <View style={styles.alertBadge}>
+                <Text style={styles.alertBadgeText}>
+                  {activeAlertCount > 9 ? '9+' : activeAlertCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
         </LinearGradient>
 
         {/* Full-Screen Body + Sticky Bar with KeyboardAvoidingView for mobile inputs */}
@@ -459,11 +553,28 @@ export default function PaperTradingModal({
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={styles.suggSym}>{item.symbol}</Text>
-                        <Text style={styles.suggName} numberOfLines={1}>
-                          {item.name}
-                        </Text>
+                        <View style={styles.suggestionNameRow}>
+                          <Text style={styles.suggName} numberOfLines={1}>
+                            {item.name}
+                          </Text>
+                          <Text style={styles.suggestionExchange}>
+                            {item.detectedExchange || 'NSE'}
+                          </Text>
+                        </View>
                       </View>
-                      <Text style={styles.suggEx}>{item.detectedExchange || 'NSE'}</Text>
+                      <View style={styles.suggestionQuote}>
+                        {stockSuggestionQuotes[`${item.symbol}_${item.detectedExchange}`] === undefined ? (
+                          <ActivityIndicator size="small" color="#34D399" />
+                        ) : stockSuggestionQuotes[`${item.symbol}_${item.detectedExchange}`] ? (
+                          <Text style={styles.suggestionPrice}>
+                            {formatMoneyInr(
+                              stockSuggestionQuotes[`${item.symbol}_${item.detectedExchange}`].price
+                            )}
+                          </Text>
+                        ) : (
+                          <Text style={styles.suggestionPriceUnavailable}>—</Text>
+                        )}
+                      </View>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -573,6 +684,7 @@ export default function PaperTradingModal({
                     keyboardType="numeric"
                     value={marketPrice}
                     onChangeText={(val) => {
+                      setPriceManualEdited(val.trim().length > 0);
                       setMarketPrice(val);
                       clearFieldError('triggerPrice');
                     }}
@@ -669,6 +781,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  alertBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#052E16',
+  },
   headerTitle: {
     fontSize: 17,
     fontWeight: '800',
@@ -757,20 +886,40 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(148, 163, 184, 0.16)',
   },
+  suggestionQuote: {
+    alignItems: 'flex-end',
+    marginLeft: 8,
+  },
+  suggestionPrice: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
   suggSym: {
     fontSize: 13,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   suggName: {
+    flexShrink: 1,
     fontSize: 11,
     color: '#94A3B8',
     marginTop: 1,
   },
-  suggEx: {
+  suggestionNameRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
+  suggestionExchange: {
+    marginLeft: 5,
+    fontSize: 9,
+    fontStyle: 'italic',
+    color: '#94A3B8',
+  },
+  suggestionPriceUnavailable: {
     fontSize: 10.5,
     fontWeight: '800',
-    color: '#34D399',
+    color: '#64748B',
     marginLeft: 8,
   },
   grid2: {

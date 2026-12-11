@@ -1,5 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,25 +13,67 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import { useAuth } from '../context/AuthContext';
-import { deleteOrderReportEntry } from '../lib/paperTradingStorage';
+import { deleteExecutedCycle, deleteOrderReportEntry } from '../lib/paperTradingStorage';
+import { fetchFastLiveQuote, LIVE_TICK_INTERVAL_MS } from '../lib/stockMarketApi';
 import DeleteOrderConfirmModal from '../components/DeleteOrderConfirmModal';
 
 export default function OrderDetailsScreen({ order, onBack }) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [liveMarketPrice, setLiveMarketPrice] = useState(
+    Number(order?.marketPrice ?? order?.placedPrice ?? 0) || 0
+  );
 
+  useEffect(() => {
+    const sym = String(order?.symbol || '').trim();
+    if (!sym || sym === 'N/A') return undefined;
+    let alive = true;
+    let timerId = null;
+
+    const tick = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        const q = await fetchFastLiveQuote(sym, order?.exchange || 'NSE', {
+          mcId: order?.mcId || '',
+        });
+        if (!alive) return;
+        if (q && !q.error && q.price > 0) {
+          setLiveMarketPrice(q.price);
+        }
+      }
+      if (alive) {
+        timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+      }
+    };
+
+    tick();
+    return () => {
+      alive = false;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [order?.symbol, order?.exchange, order?.mcId]);
+
+  const isFullyExecuted = order?.status === 'Fully Executed' && Array.isArray(order?.sourceMatches);
   const isSuccessful =
+    isFullyExecuted ||
     order?.status === 'Successful' ||
     order?.outcome === 'GOAL_ACHIEVED_T1' ||
     order?.outcome === 'GOAL_ACHIEVED_T2' ||
     order?.outcome === 'MANUAL_PROFIT';
 
-  const actionLabel = order.action || (order.side === 'SELL' ? 'Sell' : 'Buy');
-  const isSell = actionLabel === 'Sell';
+  const actionLabel = isFullyExecuted
+    ? 'Fully Executed'
+    : order.action || (order.side === 'SELL' ? 'Sell' : 'Buy');
+  const isSell = !isFullyExecuted && actionLabel === 'Sell';
   const ordQty = order.quantity ?? order.qty ?? 0;
   const exeQty = isSuccessful ? ordQty : 0;
-  const ordPrice = order.marketPrice ?? order.placedPrice ?? order.entryPrice ?? 0;
+  const ordPrice =
+    (liveMarketPrice > 0 ? liveMarketPrice : null) ??
+    order.marketPrice ??
+    order.placedPrice ??
+    order.entryPrice ??
+    0;
   const exePrice = isSuccessful
     ? order.executionPrice > 0
       ? order.executionPrice
@@ -65,61 +108,113 @@ export default function OrderDetailsScreen({ order, onBack }) {
 
   const handleDeleteOrder = useCallback(async () => {
     if (!order?.id) return;
-    await deleteOrderReportEntry(userScope, order.id);
+    if (isFullyExecuted) {
+      await deleteExecutedCycle(userScope, order);
+    } else {
+      await deleteOrderReportEntry(userScope, order.id);
+    }
     setDeleteConfirmOpen(false);
     onBack();
-  }, [userScope, order, onBack]);
+  }, [userScope, order, isFullyExecuted, onBack]);
 
-  const rows = [
-    {
-      label: 'Status',
-      value: isSuccessful ? 'Successful' : 'Pending',
-      color: isSuccessful ? '#10B981' : '#38BDF8',
-    },
-    {
-      label: 'Exchange',
-      value: order.exchange || 'NSE',
-    },
-    {
-      label: 'Stock',
-      value: `${order.symbol || 'N/A'} — ${order.stockName || '--'}`,
-    },
-    {
-      label: 'Action',
-      value: actionLabel,
-      color: isSell ? '#F87171' : '#34D399',
-    },
-    {
-      label: 'Quantity',
-      value: `${exeQty} / ${ordQty}`,
-    },
-    {
-      label: 'Price (₹)',
-      value: formatINR(ordPrice),
-    },
-    {
-      label: 'Executed Price (₹)',
-      value: formatINR(exePrice),
-    },
-    {
-      label: 'Trigger Price',
-      value: formatINR(
-        (order.triggerPrice ?? 0) > 0
-          ? order.triggerPrice
-          : (order.executionPrice ?? 0) > 0
-          ? order.executionPrice
-          : ordPrice
-      ),
-    },
-    {
-      label: 'Date',
-      value: formatDateOnly(order.createdAt || order.openedAt),
-    },
-    {
-      label: 'Time',
-      value: formatTimeOnly(order.createdAt || order.openedAt),
-    },
-  ];
+  const rows = isFullyExecuted
+    ? [
+        {
+          label: 'Status',
+          value: 'Fully Executed',
+          color: '#10B981',
+        },
+        {
+          label: 'Trade Cycle',
+          value: order.firstAction === 'Sell' ? 'Sell → Buy' : 'Buy → Sell',
+          color: '#38BDF8',
+        },
+        {
+          label: 'Exchange',
+          value: order.exchange || 'NSE',
+        },
+        {
+          label: 'Stock',
+          value: `${order.symbol || 'N/A'} — ${order.stockName || '--'}`,
+        },
+        {
+          label: 'Quantity',
+          value: `${exeQty} / ${ordQty}`,
+        },
+        {
+          label: 'Buy Price (₹)',
+          value: formatINR(order.buyPrice ?? 0),
+          color: '#34D399',
+        },
+        {
+          label: 'Sell Price (₹)',
+          value: formatINR(order.sellPrice ?? 0),
+          color: '#FB7185',
+        },
+        {
+          label: 'Realized P&L',
+          value: `${(order.pnl ?? 0) >= 0 ? '+' : '-'}${formatINR(Math.abs(order.pnl ?? 0))} (${(order.pnlPct ?? 0) >= 0 ? '+' : ''}${(order.pnlPct ?? 0).toFixed(2)}%)`,
+          color: order.isProfit ? '#10B981' : '#EF4444',
+        },
+        {
+          label: 'Buy Date & Time',
+          value: `${formatDateOnly(order.buyTime)} · ${formatTimeOnly(order.buyTime)}`,
+        },
+        {
+          label: 'Sell Date & Time',
+          value: `${formatDateOnly(order.sellTime)} · ${formatTimeOnly(order.sellTime)}`,
+        },
+      ]
+    : [
+        {
+          label: 'Status',
+          value: isSuccessful ? 'Successful' : 'Pending',
+          color: isSuccessful ? '#10B981' : '#38BDF8',
+        },
+        {
+          label: 'Exchange',
+          value: order.exchange || 'NSE',
+        },
+        {
+          label: 'Stock',
+          value: `${order.symbol || 'N/A'} — ${order.stockName || '--'}`,
+        },
+        {
+          label: 'Action',
+          value: actionLabel,
+          color: isSell ? '#F87171' : '#34D399',
+        },
+        {
+          label: 'Quantity',
+          value: `${exeQty} / ${ordQty}`,
+        },
+        {
+          label: 'Price (₹)',
+          value: formatINR(ordPrice),
+        },
+        {
+          label: 'Executed Price (₹)',
+          value: formatINR(exePrice),
+        },
+        {
+          label: 'Trigger Price',
+          value: formatINR(
+            (order.triggerPrice ?? 0) > 0
+              ? order.triggerPrice
+              : (order.executionPrice ?? 0) > 0
+              ? order.executionPrice
+              : ordPrice
+          ),
+        },
+        {
+          label: 'Date',
+          value: formatDateOnly(order.createdAt || order.openedAt),
+        },
+        {
+          label: 'Time',
+          value: formatTimeOnly(order.createdAt || order.openedAt),
+        },
+      ];
 
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>

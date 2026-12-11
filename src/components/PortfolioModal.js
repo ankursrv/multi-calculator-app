@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   KeyboardAvoidingView,
   Modal,
@@ -21,7 +22,7 @@ import { HIT_SLOP } from '../theme/touch';
 import DrawerSlideModal from './DrawerSlideModal';
 import DeleteOrderConfirmModal from './DeleteOrderConfirmModal';
 import { useAuth } from '../context/AuthContext';
-import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
+import { fetchFastLiveQuote, LIVE_TICK_INTERVAL_MS } from '../lib/stockMarketApi';
 import {
   isOrderSuccessful,
   loadOrderReport,
@@ -128,7 +129,7 @@ export default function PortfolioModal({
 
       if (withLiveSync && loadedOrders.length > 0) {
         const { orders: synced, updatedCount, livePriceChanged } =
-          await syncPendingOrdersWithMarket(loadedOrders, fetchStockQuoteAndHistory);
+          await syncPendingOrdersWithMarket(loadedOrders, fetchFastLiveQuote);
         if (updatedCount > 0 || livePriceChanged) {
           await saveOrderReport(userScope, synced);
         }
@@ -141,38 +142,53 @@ export default function PortfolioModal({
   useEffect(() => {
     if (!visible) return undefined;
     let alive = true;
+    let timerId = null;
+
+    const tick = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        const [loadedFunds, loadedActiveId, loadedOrders] = await Promise.all([
+          loadTradingFunds(userScope),
+          loadActiveFundId(userScope),
+          loadOrderReport(userScope),
+        ]);
+        if (!alive) return;
+        setFunds(loadedFunds);
+        setActiveFundId(loadedActiveId);
+        if (loadedOrders.length > 0) {
+          const { orders: synced, updatedCount, livePriceChanged } =
+            await syncPendingOrdersWithMarket(loadedOrders, fetchFastLiveQuote);
+          if (!alive) return;
+          if (updatedCount > 0 || livePriceChanged) {
+            await saveOrderReport(userScope, synced);
+          }
+          setOrders(synced);
+        } else {
+          setOrders(loadedOrders);
+        }
+      }
+      if (alive) {
+        timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+      }
+    };
 
     Promise.all([
       loadTradingFunds(userScope),
       loadActiveFundId(userScope),
       loadOrderReport(userScope),
-    ]).then(async ([loadedFunds, loadedActiveId, loadedOrders]) => {
+    ]).then(([loadedFunds, loadedActiveId, loadedOrders]) => {
       if (!alive) return;
       setFunds(loadedFunds);
       setActiveFundId(loadedActiveId);
       setOrders(loadedOrders);
-
-      if (loadedOrders.length > 0) {
-        const { orders: synced, updatedCount, livePriceChanged } =
-          await syncPendingOrdersWithMarket(loadedOrders, fetchStockQuoteAndHistory);
-        if (!alive) return;
-        if (updatedCount > 0 || livePriceChanged) {
-          await saveOrderReport(userScope, synced);
-        }
-        setOrders(synced);
-      }
+      tick();
     });
-
-    const intervalId = setInterval(() => {
-      if (!alive) return;
-      loadPortfolioData(true);
-    }, 15000);
 
     return () => {
       alive = false;
-      clearInterval(intervalId);
+      if (timerId) clearTimeout(timerId);
     };
-  }, [visible, disableBackHandler, activationKey, userScope, loadPortfolioData]);
+  }, [visible, disableBackHandler, activationKey, userScope]);
 
   useEffect(() => {
     Animated.timing(expandAnim, {

@@ -536,3 +536,217 @@ export async function syncPendingOrdersWithMarket(orders = [], fetchQuoteFn) {
 
   return { orders: nextOrders, updatedCount, livePriceChanged };
 }
+
+/**
+ * Matches completed Buy & Sell legs chronologically (FIFO per symbol+exchange).
+ * - Unclosed open positions stay in `openHoldings` (for Holdings page).
+ * - Completed Buy+Sell (or Short Sell+Buy) round-trips go into `executedReports`
+ *   with status 'Fully Executed' (for Order Report & Order Details).
+ */
+export function buildTradeLifecycle(orders = []) {
+  if (!Array.isArray(orders) || orders.length === 0) {
+    return {
+      pendingOrRejectedOrders: [],
+      openHoldings: [],
+      executedReports: [],
+    };
+  }
+
+  const pendingOrRejectedOrders = orders.filter((ord) => !isOrderSuccessful(ord));
+  const completedOrders = orders
+    .filter((ord) => isOrderSuccessful(ord))
+    .sort(
+      (a, b) =>
+        (a.executedAt || a.createdAt || a.openedAt || 0) -
+        (b.executedAt || b.createdAt || b.openedAt || 0)
+    );
+
+  const queues = new Map();
+  const executedReports = [];
+  let sliceIdx = 0;
+
+  for (const ord of completedOrders) {
+    const sym = String(ord.symbol || '').trim().toUpperCase();
+    const qty = Math.max(0, Math.floor(Number(ord.quantity ?? ord.qty) || 0));
+    if (!sym || sym === 'N/A' || qty <= 0) continue;
+
+    const exch = ord.exchange === 'BSE' ? 'BSE' : 'NSE';
+    const key = `${sym}_${exch}`;
+    const action = (ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy')) === 'Sell' ? 'Sell' : 'Buy';
+    const px = round2(
+      (ord.executionPrice > 0 ? ord.executionPrice : null) ??
+        (ord.ordPrice > 0 ? ord.ordPrice : null) ??
+        (ord.marketPrice > 0 ? ord.marketPrice : null) ??
+        (ord.placedPrice > 0 ? ord.placedPrice : null) ??
+        (ord.entryPrice > 0 ? ord.entryPrice : null) ??
+        0
+    );
+    const liveCmp = round2(ord.marketPrice ?? px);
+    const txTime = Number(ord.executedAt || ord.createdAt || ord.openedAt || 0);
+    const trig = round2(ord.triggerPrice ?? 0);
+
+    if (!queues.has(key)) {
+      queues.set(key, { longLots: [], shortLots: [] });
+    }
+    const q = queues.get(key);
+    let remaining = qty;
+
+    if (action === 'Sell') {
+      // Match against open Long lots first
+      while (remaining > 0 && q.longLots.length > 0) {
+        const entry = q.longLots[0];
+        const matchedQty = Math.min(entry.remainingQty, remaining);
+        sliceIdx += 1;
+
+        const buyPx = entry.price;
+        const sellPx = px;
+        const pnl = round2(matchedQty * (sellPx - buyPx));
+        const pnlPct = buyPx > 0 ? round2(((sellPx - buyPx) / buyPx) * 100) : 0;
+
+        executedReports.push({
+          id: `EXEC_${entry.order.id}_${ord.id}_${sliceIdx}`,
+          sourceMatches: [
+            { orderId: entry.order.id, matchedQty },
+            { orderId: ord.id, matchedQty },
+          ],
+          symbol: sym,
+          exchange: exch,
+          stockName: ord.stockName || entry.order.stockName || sym,
+          mcId: ord.mcId || entry.order.mcId || '',
+          firstAction: 'Buy',
+          status: 'Fully Executed',
+          quantity: matchedQty,
+          buyPrice: buyPx,
+          sellPrice: sellPx,
+          buyTriggerPrice: entry.triggerPrice,
+          sellTriggerPrice: trig,
+          buyTime: entry.time,
+          sellTime: txTime,
+          createdAt: Math.min(entry.time || txTime, txTime),
+          executedAt: Math.max(entry.time || 0, txTime),
+          marketPrice: liveCmp > 0 ? liveCmp : sellPx,
+          pnl,
+          pnlPct,
+          isProfit: pnl >= 0,
+          fundName: ord.fundName || entry.order.fundName || '',
+        });
+
+        entry.remainingQty -= matchedQty;
+        remaining -= matchedQty;
+        if (entry.remainingQty <= 0) q.longLots.shift();
+      }
+
+      if (remaining > 0) {
+        q.shortLots.push({
+          order: ord,
+          remainingQty: remaining,
+          price: px,
+          triggerPrice: trig,
+          time: txTime,
+        });
+      }
+    } else {
+      // Buy: match against open Short lots first
+      while (remaining > 0 && q.shortLots.length > 0) {
+        const entry = q.shortLots[0];
+        const matchedQty = Math.min(entry.remainingQty, remaining);
+        sliceIdx += 1;
+
+        const buyPx = px;
+        const sellPx = entry.price;
+        const pnl = round2(matchedQty * (sellPx - buyPx));
+        const pnlPct = sellPx > 0 ? round2(((sellPx - buyPx) / sellPx) * 100) : 0;
+
+        executedReports.push({
+          id: `EXEC_${entry.order.id}_${ord.id}_${sliceIdx}`,
+          sourceMatches: [
+            { orderId: entry.order.id, matchedQty },
+            { orderId: ord.id, matchedQty },
+          ],
+          symbol: sym,
+          exchange: exch,
+          stockName: ord.stockName || entry.order.stockName || sym,
+          mcId: ord.mcId || entry.order.mcId || '',
+          firstAction: 'Sell',
+          status: 'Fully Executed',
+          quantity: matchedQty,
+          buyPrice: buyPx,
+          sellPrice: sellPx,
+          buyTriggerPrice: trig,
+          sellTriggerPrice: entry.triggerPrice,
+          buyTime: txTime,
+          sellTime: entry.time,
+          createdAt: Math.min(entry.time || txTime, txTime),
+          executedAt: Math.max(entry.time || 0, txTime),
+          marketPrice: liveCmp > 0 ? liveCmp : buyPx,
+          pnl,
+          pnlPct,
+          isProfit: pnl >= 0,
+          fundName: ord.fundName || entry.order.fundName || '',
+        });
+
+        entry.remainingQty -= matchedQty;
+        remaining -= matchedQty;
+        if (entry.remainingQty <= 0) q.shortLots.shift();
+      }
+
+      if (remaining > 0) {
+        q.longLots.push({
+          order: ord,
+          remainingQty: remaining,
+          price: px,
+          triggerPrice: trig,
+          time: txTime,
+        });
+      }
+    }
+  }
+
+  executedReports.sort((a, b) => (b.executedAt || 0) - (a.executedAt || 0));
+
+  return {
+    pendingOrRejectedOrders,
+    openHoldings: computeHoldingsFromOrders(orders),
+    executedReports,
+  };
+}
+
+export async function deleteExecutedCycle(userScope = 'guest', cycle) {
+  const existing = await loadOrderReport(userScope);
+  if (!cycle || !Array.isArray(cycle.sourceMatches)) {
+    return existing;
+  }
+
+  const deductMap = new Map();
+  for (const m of cycle.sourceMatches) {
+    if (!m?.orderId) continue;
+    deductMap.set(m.orderId, (deductMap.get(m.orderId) || 0) + (m.matchedQty || 0));
+  }
+
+  const next = [];
+  for (const ord of existing) {
+    const deduct = deductMap.get(ord.id) || 0;
+    if (deduct <= 0) {
+      next.push(ord);
+      continue;
+    }
+    const ordQty = Math.max(0, Math.floor(Number(ord.quantity ?? ord.qty) || 0));
+    const rem = ordQty - deduct;
+    if (rem > 0) {
+      const unitPx =
+        ord.executionPrice > 0
+          ? ord.executionPrice
+          : ord.ordPrice > 0
+          ? ord.ordPrice
+          : ord.marketPrice || 0;
+      next.push({
+        ...ord,
+        quantity: rem,
+        totalValue: round2(rem * unitPx),
+      });
+    }
+  }
+
+  await saveOrderReport(userScope, next);
+  return next;
+}

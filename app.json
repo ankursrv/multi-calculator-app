@@ -25,7 +25,24 @@
     "plugins": [
       "expo-font",
       "expo-sharing",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/bell_chime.wav",
+            "./assets/sounds/radar_alert.wav",
+            "./assets/sounds/urgent_ring.wav"
+          ]
+        }
+      ]
     ],
     "extra": {
       "eas": {

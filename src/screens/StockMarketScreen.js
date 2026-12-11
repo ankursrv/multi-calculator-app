@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  AppState,
   useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -19,11 +20,16 @@ import StockMiniChart from '../components/StockMiniChart';
 import { useAuth } from '../context/AuthContext';
 import { useDrawer } from '../context/DrawerContext';
 import { useLanguage } from '../context/LanguageContext';
+import { usePriceAlerts } from '../context/PriceAlertContext';
 import { INDIAN_STOCKS } from '../data/indianStocks';
 import {
+  fetchFastLiveIndices,
+  fetchFastLiveQuote,
+  fetchFastQuotesBatch,
   fetchMarketOverview,
   fetchStockQuoteAndHistory,
   getIndianMarketStatus,
+  LIVE_TICK_INTERVAL_MS,
   searchIndianStocks,
 } from '../lib/stockMarketApi';
 import {
@@ -126,6 +132,7 @@ export default function StockMarketScreen({ onBack }) {
   const { userScope } = useAuth();
   const { t } = useLanguage();
   const drawer = useDrawer();
+  const { openAlertsModal, activeAlertCount, checkPriceAgainstAlerts } = usePriceAlerts();
   const { width: screenWidth } = useWindowDimensions();
 
   const watchlistStorageKey = `@stock_watchlist_v1_${userScope}`;
@@ -254,8 +261,11 @@ export default function StockMarketScreen({ onBack }) {
       });
       setSelectedQuote(data);
       setLoadingAnalysis(false);
+      if (data && !data.error && data.price > 0) {
+        checkPriceAgainstAlerts(sym, exch, data.price);
+      }
     },
-    []
+    [checkPriceAgainstAlerts]
   );
 
   useEffect(() => {
@@ -269,11 +279,140 @@ export default function StockMarketScreen({ onBack }) {
       if (!alive) return;
       setSelectedQuote(data);
       setLoadingAnalysis(false);
+      if (data && !data.error && data.price > 0) {
+        checkPriceAgainstAlerts(selectedSymbol, exchange, data.price);
+      }
     });
     return () => {
       alive = false;
     };
-  }, [selectedSymbol, exchange]);
+  }, [selectedSymbol, exchange, checkPriceAgainstAlerts]);
+
+  // Sub-second (800ms) live CMP tick for selected stock + Indices + visible stocks
+  useEffect(() => {
+    let alive = true;
+    let timerId = null;
+    let tickCount = 0;
+
+    const tick = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        tickCount += 1;
+        try {
+          const [liveSelected, liveIndices] = await Promise.all([
+            selectedSymbol
+              ? fetchFastLiveQuote(selectedSymbol, exchange)
+              : Promise.resolve(null),
+            fetchFastLiveIndices(),
+          ]);
+          if (!alive) return;
+
+          if (liveSelected && !liveSelected.error && liveSelected.price > 0) {
+            checkPriceAgainstAlerts(selectedSymbol, exchange, liveSelected.price);
+            setSelectedQuote((prev) => {
+              if (!prev || prev.symbol !== liveSelected.symbol) return prev;
+              const nextBars =
+                Array.isArray(prev.bars) && prev.bars.length > 0
+                  ? [
+                      ...prev.bars.slice(0, -1),
+                      {
+                        ...prev.bars[prev.bars.length - 1],
+                        close: liveSelected.price,
+                        high: Math.max(
+                          prev.bars[prev.bars.length - 1].high,
+                          liveSelected.dayHigh || liveSelected.price,
+                          liveSelected.price
+                        ),
+                        low: Math.min(
+                          prev.bars[prev.bars.length - 1].low,
+                          liveSelected.dayLow || liveSelected.price,
+                          liveSelected.price
+                        ),
+                      },
+                    ]
+                  : prev.bars;
+              return {
+                ...prev,
+                price: liveSelected.price,
+                previousClose: liveSelected.previousClose || prev.previousClose,
+                change: liveSelected.change,
+                changePct: liveSelected.changePct,
+                dayHigh: liveSelected.dayHigh || prev.dayHigh,
+                dayLow: liveSelected.dayLow || prev.dayLow,
+                volume: liveSelected.volume || prev.volume,
+                fetchedAt: Date.now(),
+                bars: nextBars,
+              };
+            });
+          }
+
+          // Every 2nd tick (~1.6s), also refresh visible overview/watchlist stocks cleanly
+          let batchMap = null;
+          if (tickCount % 2 === 0) {
+            const visibleSyms = [...watchlist];
+            const ovStocks = (overview?.stocks || []).slice(0, 12).map((s) => s.symbol);
+            const batchQuotes = await fetchFastQuotesBatch(
+              [...visibleSyms, ...ovStocks],
+              exchange
+            );
+            if (!alive) return;
+            if (batchQuotes.length > 0) {
+              batchMap = new Map(batchQuotes.map((q) => [q.symbol, q]));
+            }
+          }
+
+          setOverview((prev) => {
+            if (!prev) return prev;
+            const nextIndices =
+              Array.isArray(liveIndices) && liveIndices.length > 0
+                ? liveIndices
+                : prev.indices;
+            const patchList = (list = []) =>
+              list.map((s) => {
+                const liveMatch =
+                  (liveSelected &&
+                    liveSelected.symbol === s.symbol &&
+                    !liveSelected.error &&
+                    liveSelected.price > 0 &&
+                    liveSelected) ||
+                  (batchMap && batchMap.get(s.symbol));
+                if (!liveMatch) return s;
+                return {
+                  ...s,
+                  price: liveMatch.price,
+                  change: liveMatch.change,
+                  changePct: liveMatch.changePct,
+                  dayHigh: liveMatch.dayHigh || s.dayHigh,
+                  dayLow: liveMatch.dayLow || s.dayLow,
+                  volume: liveMatch.volume || s.volume,
+                };
+              });
+            return {
+              ...prev,
+              indices: nextIndices,
+              stocks: patchList(prev.stocks),
+              topGainers: patchList(prev.topGainers),
+              topLosers: patchList(prev.topLosers),
+              mostActive: patchList(prev.mostActive),
+              fetchedAt: Date.now(),
+            };
+          });
+        } catch (_e) {
+          // ignore transient network tick error
+        }
+      }
+      if (alive) {
+        timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+      }
+    };
+
+    timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+    return () => {
+      alive = false;
+      if (timerId) clearTimeout(timerId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSymbol, exchange, checkPriceAgainstAlerts]);
 
   // Debounced stock search
   useEffect(() => {
@@ -2040,6 +2179,15 @@ export default function StockMarketScreen({ onBack }) {
         theme="emerald"
         onBack={onBack}
         onReset={handleClearRiskAndRefresh}
+        onAlerts={() =>
+          openAlertsModal({
+            symbol: selectedSymbol,
+            stockName: selectedQuote?.name || selectedSymbol,
+            exchange,
+            marketPrice: selectedQuote?.price || 0,
+          })
+        }
+        alertBadgeCount={activeAlertCount}
       />
 
       {renderExchangeBar()}

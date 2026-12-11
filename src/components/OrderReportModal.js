@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,15 +14,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import { useAuth } from '../context/AuthContext';
+import { usePriceAlerts } from '../context/PriceAlertContext';
 import DrawerSlideModal from './DrawerSlideModal';
 import PlaceOrderButton from './PlaceOrderButton';
 import TradingBottomNav from './TradingBottomNav';
 import DeleteOrderConfirmModal from './DeleteOrderConfirmModal';
-import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
+import { fetchFastLiveQuote, LIVE_TICK_INTERVAL_MS } from '../lib/stockMarketApi';
 import {
-  calcOrderLiveMetrics,
-  deleteOrderReportEntry,
-  isOrderSuccessful,
+  buildTradeLifecycle,
+  deleteExecutedCycle,
   loadOrderReport,
   saveOrderReport,
   syncPendingOrdersWithMarket,
@@ -70,17 +71,19 @@ export default function OrderReportModal({
 }) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
+  const { openAlertsModal, activeAlertCount } = usePriceAlerts();
 
   const [orders, setOrders] = useState([]);
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [syncing, setSyncing] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
-  const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
-  const successfulOrders = useMemo(
-    () => orders.filter(isOrderSuccessful),
+  const { executedReports } = useMemo(
+    () => buildTradeLifecycle(orders),
     [orders]
   );
+  const selectedOrder =
+    executedReports.find((o) => o.id === selectedOrderId) || null;
 
   const closeDetailsToReport = useCallback(() => {
     setDeleteConfirmOpen(false);
@@ -110,7 +113,7 @@ export default function OrderReportModal({
     async (baseList = null) => {
       const current = baseList || (await loadOrderReport(userScope));
       const { orders: synced, updatedCount, livePriceChanged } =
-        await syncPendingOrdersWithMarket(current, fetchStockQuoteAndHistory);
+        await syncPendingOrdersWithMarket(current, fetchFastLiveQuote);
 
       if (updatedCount > 0 || livePriceChanged) {
         await saveOrderReport(userScope, synced);
@@ -126,33 +129,41 @@ export default function OrderReportModal({
     setSyncing(false);
   }, [refreshLivePrices]);
 
-  // Initial load + periodic 10s live CMP polling while Order Report is open
+  // Initial load + non-overlapping 800ms live CMP polling while Order Report is open
   useEffect(() => {
     if (!visible) return undefined;
     let alive = true;
+    let timerId = null;
 
-    loadOrderReport(userScope).then(async (data) => {
+    const tick = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        const current = await loadOrderReport(userScope);
+        if (!alive) return;
+        const { orders: synced, updatedCount, livePriceChanged } =
+          await syncPendingOrdersWithMarket(current, fetchFastLiveQuote);
+        if (!alive) return;
+        if (updatedCount > 0 || livePriceChanged) {
+          await saveOrderReport(userScope, synced);
+        }
+        setOrders(synced);
+      }
+      if (alive) {
+        timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+      }
+    };
+
+    loadOrderReport(userScope).then((data) => {
       if (!alive) return;
       setOrders(data);
-      const { orders: synced, updatedCount, livePriceChanged } =
-        await syncPendingOrdersWithMarket(data, fetchStockQuoteAndHistory);
-      if (!alive) return;
-      if (updatedCount > 0 || livePriceChanged) {
-        await saveOrderReport(userScope, synced);
-      }
-      setOrders(synced);
+      tick();
     });
-
-    const intervalId = setInterval(() => {
-      if (!alive) return;
-      refreshLivePrices();
-    }, 10000);
 
     return () => {
       alive = false;
-      clearInterval(intervalId);
+      if (timerId) clearTimeout(timerId);
     };
-  }, [visible, userScope, refreshLivePrices]);
+  }, [visible, userScope]);
 
   // Fresh live CMP fetch whenever an Order Details view opens
   useEffect(() => {
@@ -161,15 +172,13 @@ export default function OrderReportModal({
     const target = orders.find((o) => o.id === selectedOrderId);
     if (!target || !target.symbol || target.symbol === 'N/A') return undefined;
 
-    fetchStockQuoteAndHistory(target.symbol, target.exchange || 'NSE', {
-      range: '1mo',
-      interval: '1d',
-      forceRefresh: true,
+    fetchFastLiveQuote(target.symbol, target.exchange || 'NSE', {
+      mcId: target.mcId || '',
     }).then((quote) => {
       if (!alive || !quote || quote.error || !(quote.price > 0)) return;
       setOrders((prev) => {
         const next = prev.map((o) =>
-          o.id === selectedOrderId ? { ...o, marketPrice: quote.price } : o
+          o.symbol === target.symbol ? { ...o, marketPrice: quote.price } : o
         );
         saveOrderReport(userScope, next).catch(() => {});
         return next;
@@ -183,8 +192,8 @@ export default function OrderReportModal({
   }, [visible, selectedOrderId, userScope]);
 
   const handleDeleteOrder = useCallback(
-    async (orderId) => {
-      const next = await deleteOrderReportEntry(userScope, orderId);
+    async (cycle) => {
+      const next = await deleteExecutedCycle(userScope, cycle);
       setOrders(next);
       setDeleteConfirmOpen(false);
       setSelectedOrderId(null);
@@ -228,6 +237,22 @@ export default function OrderReportModal({
             </View>
 
             <TouchableOpacity
+              onPress={() => openAlertsModal()}
+              style={styles.headerBtn}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="notifications-outline" size={19} color="#34D399" />
+              {activeAlertCount > 0 && (
+                <View style={styles.alertBadge}>
+                  <Text style={styles.alertBadgeText}>
+                    {activeAlertCount > 9 ? '9+' : activeAlertCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
               onPress={handleManualRefresh}
               style={styles.headerBtn}
               hitSlop={HIT_SLOP}
@@ -250,74 +275,57 @@ export default function OrderReportModal({
             ]}
             showsVerticalScrollIndicator={false}
           >
-            {successfulOrders.length === 0 ? (
+            {executedReports.length === 0 ? (
               <View style={styles.emptyCard}>
                 <MaterialCommunityIcons
                   name="clipboard-text-outline"
                   size={38}
                   color="#64748B"
                 />
-                <Text style={styles.emptyTitle}>No Successful Orders Found</Text>
+                <Text style={styles.emptyTitle}>No Fully Executed Orders</Text>
                 <Text style={styles.emptySub}>
-                  Sirf Successful orders yahan Order Report me show honge. Pending ya Rejected orders Holdings page par dikhenge.
+                  Jab kisi stock ka Buy aur Sell dono process complete ho jayega, tab woh yahan Fully Executed status ke saath show hoga.
                 </Text>
               </View>
             ) : (
-              successfulOrders.map((ord) => {
-                const success = isOrderSuccessful(ord);
-                const actionLabel = ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy');
-                const isSell = actionLabel === 'Sell';
-                const ordQty = ord.quantity ?? ord.qty ?? 0;
-                const exeQty = success ? ordQty : 0;
-                const { liveCmp, ordPrice, diff, diffPct, isProfit } = calcOrderLiveMetrics(ord);
-                const exePrice = success
-                  ? ord.executionPrice > 0
-                    ? ord.executionPrice
-                    : liveCmp
-                  : 0;
-
-                const diffPrefix = diff >= 0 ? '+' : '';
-                const pctPrefix = diffPct >= 0 ? '+' : '';
+              executedReports.map((item) => {
+                const diffPrefix = item.pnl >= 0 ? '+' : '';
+                const pctPrefix = item.pnlPct >= 0 ? '+' : '';
 
                 return (
                   <TouchableOpacity
-                    key={ord.id}
+                    key={item.id}
                     style={styles.orderBox}
-                    onPress={() => setSelectedOrderId(ord.id)}
+                    onPress={() => setSelectedOrderId(item.id)}
                     activeOpacity={0.82}
                   >
-                    {/* Top Section: Left (Stock Name + NSE/BSE) | Right (Buy/Sell + Live Price & P/L%) */}
+                    {/* Top Section: Left (Stock Name + NSE/BSE) | Right (Fully Executed + Live CMP & P/L%) */}
                     <View style={styles.topSection}>
                       <View style={styles.topLeft}>
                         <Text style={styles.stockTitle} numberOfLines={1}>
-                          {ord.symbol || 'N/A'}
+                          {item.symbol || 'N/A'}
                         </Text>
-                        <Text style={styles.exchangeLabel}>{ord.exchange || 'NSE'}</Text>
+                        <Text style={styles.exchangeLabel}>{item.exchange || 'NSE'}</Text>
                       </View>
 
                       <View style={styles.topRight}>
-                        <Text
-                          style={[
-                            styles.actionLabel,
-                            { color: isSell ? '#EF4444' : '#10B981' },
-                          ]}
-                        >
-                          {actionLabel}
+                        <Text style={[styles.actionLabel, { color: '#10B981' }]}>
+                          Fully Executed
                         </Text>
                         <View style={styles.priceDeltaRow}>
                           <Text style={styles.liveCmpText}>
-                            {formatPricePlain(liveCmp)}
+                            {formatPricePlain(item.marketPrice)}
                           </Text>
                           <Text
                             style={[
                               styles.deltaText,
-                              { color: isProfit ? '#10B981' : '#EF4444' },
+                              { color: item.isProfit ? '#10B981' : '#EF4444' },
                             ]}
                           >
                             {' '}
                             {diffPrefix}
-                            {diff.toFixed(2)} ({pctPrefix}
-                            {diffPct.toFixed(2)}%)
+                            {item.pnl.toFixed(2)} ({pctPrefix}
+                            {item.pnlPct.toFixed(2)}%)
                           </Text>
                         </View>
                       </View>
@@ -326,31 +334,26 @@ export default function OrderReportModal({
                     {/* Divider */}
                     <View style={styles.divider} />
 
-                    {/* Bottom Section: Status | Exe Qty / Ord Qty | Exe Price / Ord Price */}
+                    {/* Bottom Section: Status | Exe Qty / Ord Qty | Buy / Sell Price */}
                     <View style={styles.bottomRows}>
                       <View style={styles.metricRow}>
                         <Text style={styles.metricLabel}>Status</Text>
-                        <Text
-                          style={[
-                            styles.metricStatusVal,
-                            success ? styles.statusSuccessText : styles.statusPendingText,
-                          ]}
-                        >
-                          {success ? 'Successful' : 'Pending'}
+                        <Text style={[styles.metricStatusVal, styles.statusSuccessText]}>
+                          Fully Executed
                         </Text>
                       </View>
 
                       <View style={styles.metricRow}>
-                        <Text style={styles.metricLabel}>Exe Qty / Ord Qty</Text>
+                        <Text style={styles.metricLabel}>Quantity</Text>
                         <Text style={styles.metricVal}>
-                          {exeQty} / {ordQty}
+                          {item.quantity} / {item.quantity}
                         </Text>
                       </View>
 
                       <View style={styles.metricRow}>
-                        <Text style={styles.metricLabel}>Exe Price (₹) / Ord Price (₹)</Text>
+                        <Text style={styles.metricLabel}>Buy Price / Sell Price (₹)</Text>
                         <Text style={styles.metricVal}>
-                          {formatPricePlain(exePrice)} / {formatPricePlain(ordPrice)}
+                          {formatPricePlain(item.buyPrice)} / {formatPricePlain(item.sellPrice)}
                         </Text>
                       </View>
                     </View>
@@ -409,8 +412,13 @@ export default function OrderReportModal({
                 {[
                   {
                     label: 'Status',
-                    value: isOrderSuccessful(selectedOrder) ? 'Successful' : 'Pending',
-                    color: isOrderSuccessful(selectedOrder) ? '#10B981' : '#FBBF24',
+                    value: 'Fully Executed',
+                    color: '#10B981',
+                  },
+                  {
+                    label: 'Trade Cycle',
+                    value: selectedOrder.firstAction === 'Sell' ? 'Sell → Buy' : 'Buy → Sell',
+                    color: '#38BDF8',
                   },
                   { label: 'Exchange', value: selectedOrder.exchange || 'NSE' },
                   {
@@ -418,48 +426,38 @@ export default function OrderReportModal({
                     value: `${selectedOrder.symbol || 'N/A'} — ${selectedOrder.stockName || '--'}`,
                   },
                   {
-                    label: 'Action',
-                    value:
-                      selectedOrder.action ||
-                      (selectedOrder.side === 'SELL' ? 'Sell' : 'Buy'),
-                    color:
-                      (selectedOrder.action || selectedOrder.side) === 'Sell' ||
-                      selectedOrder.side === 'SELL'
-                        ? '#FB7185'
-                        : '#34D399',
-                  },
-                  {
                     label: 'Quantity',
-                    value: String(selectedOrder.quantity ?? selectedOrder.qty ?? 0),
+                    value: String(selectedOrder.quantity ?? 0),
                   },
                   {
-                    label: 'Price (Market Price)',
-                    value: formatINR(
-                      selectedOrder.marketPrice ??
-                        selectedOrder.placedPrice ??
-                        selectedOrder.entryPrice ??
-                        0
-                    ),
+                    label: 'Buy Price',
+                    value: formatINR(selectedOrder.buyPrice ?? 0),
+                    color: '#34D399',
+                  },
+                  {
+                    label: 'Sell Price',
+                    value: formatINR(selectedOrder.sellPrice ?? 0),
+                    color: '#FB7185',
+                  },
+                  {
+                    label: 'Realized P&L',
+                    value: `${selectedOrder.pnl >= 0 ? '+' : '-'}${formatINR(Math.abs(selectedOrder.pnl ?? 0))} (${selectedOrder.pnlPct >= 0 ? '+' : ''}${(selectedOrder.pnlPct ?? 0).toFixed(2)}%)`,
+                    color: selectedOrder.isProfit ? '#10B981' : '#EF4444',
                   },
                   {
                     label: 'Trigger Price',
-                    value: formatINR(
-                      (selectedOrder.triggerPrice ?? 0) > 0
-                        ? selectedOrder.triggerPrice
-                        : (selectedOrder.executionPrice ?? 0) > 0
-                        ? selectedOrder.executionPrice
-                        : (selectedOrder.ordPrice ?? 0) > 0
-                        ? selectedOrder.ordPrice
-                        : selectedOrder.placedPrice ?? 0
-                    ),
+                    value:
+                      selectedOrder.buyTriggerPrice > 0 || selectedOrder.sellTriggerPrice > 0
+                        ? `${selectedOrder.buyTriggerPrice > 0 ? formatINR(selectedOrder.buyTriggerPrice) : '--'} / ${selectedOrder.sellTriggerPrice > 0 ? formatINR(selectedOrder.sellTriggerPrice) : '--'}`
+                        : '--',
                   },
                   {
-                    label: 'Date',
-                    value: formatDateOnly(selectedOrder.createdAt || selectedOrder.openedAt),
+                    label: 'Buy Date & Time',
+                    value: `${formatDateOnly(selectedOrder.buyTime)} · ${formatTimeOnly(selectedOrder.buyTime)}`,
                   },
                   {
-                    label: 'Time',
-                    value: formatTimeOnly(selectedOrder.createdAt || selectedOrder.openedAt),
+                    label: 'Sell Date & Time',
+                    value: `${formatDateOnly(selectedOrder.sellTime)} · ${formatTimeOnly(selectedOrder.sellTime)}`,
                   },
                 ].map((row) => (
                   <View key={row.label} style={styles.detailRow}>
@@ -508,7 +506,7 @@ export default function OrderReportModal({
         onCancel={() => setDeleteConfirmOpen(false)}
         onConfirmDelete={() => {
           if (selectedOrder?.id) {
-            return handleDeleteOrder(selectedOrder.id);
+            return handleDeleteOrder(selectedOrder);
           }
           return undefined;
         }}
@@ -538,6 +536,23 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(30, 41, 59, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  alertBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#052E16',
   },
   headerTitle: {
     fontSize: 17,
@@ -652,9 +667,6 @@ const styles = StyleSheet.create({
   },
   statusSuccessText: {
     color: '#10B981',
-  },
-  statusPendingText: {
-    color: '#FBBF24',
   },
   detailScroll: {
     flex: 1,

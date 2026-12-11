@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -20,11 +21,12 @@ import DrawerSlideModal from './DrawerSlideModal';
 import DeleteOrderConfirmModal from './DeleteOrderConfirmModal';
 import TradingBottomNav from './TradingBottomNav';
 import { useAuth } from '../context/AuthContext';
-import { fetchStockQuoteAndHistory } from '../lib/stockMarketApi';
+import { usePriceAlerts } from '../context/PriceAlertContext';
+import { fetchFastLiveQuote, LIVE_TICK_INTERVAL_MS } from '../lib/stockMarketApi';
 import {
+  buildTradeLifecycle,
   calcOrderLiveMetrics,
   deleteOrderReportEntry,
-  isOrderSuccessful,
   loadOrderReport,
   saveOrderReport,
   syncPendingOrdersWithMarket,
@@ -41,12 +43,14 @@ export default function HoldingsModal({
   visible,
   onClose,
   onSelectTab,
+  onSelectSell,
   disableBackHandler = false,
   layerIndex = 0,
   activationKey = 0,
 }) {
   const insets = useSafeAreaInsets();
   const { userScope } = useAuth();
+  const { openAlertsModal, activeAlertCount } = usePriceAlerts();
 
   const [orders, setOrders] = useState([]);
   const [syncing, setSyncing] = useState(false);
@@ -61,7 +65,7 @@ export default function HoldingsModal({
   const refreshLiveHoldings = useCallback(async () => {
     const current = await loadOrderReport(userScope);
     const { orders: synced, updatedCount, livePriceChanged } =
-      await syncPendingOrdersWithMarket(current, fetchStockQuoteAndHistory);
+      await syncPendingOrdersWithMarket(current, fetchFastLiveQuote);
 
     if (updatedCount > 0 || livePriceChanged) {
       await saveOrderReport(userScope, synced);
@@ -78,32 +82,40 @@ export default function HoldingsModal({
   useEffect(() => {
     if (!visible) return undefined;
     let alive = true;
+    let timerId = null;
 
-    loadOrderReport(userScope).then(async (data) => {
+    const tick = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        const current = await loadOrderReport(userScope);
+        if (!alive) return;
+        const { orders: synced, updatedCount, livePriceChanged } =
+          await syncPendingOrdersWithMarket(current, fetchFastLiveQuote);
+        if (!alive) return;
+        if (updatedCount > 0 || livePriceChanged) {
+          await saveOrderReport(userScope, synced);
+        }
+        setOrders(synced);
+      }
+      if (alive) {
+        timerId = setTimeout(tick, LIVE_TICK_INTERVAL_MS);
+      }
+    };
+
+    loadOrderReport(userScope).then((data) => {
       if (!alive) return;
       setOrders(data);
-      const { orders: synced, updatedCount, livePriceChanged } =
-        await syncPendingOrdersWithMarket(data, fetchStockQuoteAndHistory);
-      if (!alive) return;
-      if (updatedCount > 0 || livePriceChanged) {
-        await saveOrderReport(userScope, synced);
-      }
-      setOrders(synced);
+      tick();
     });
-
-    const intervalId = setInterval(() => {
-      if (!alive) return;
-      refreshLiveHoldings();
-    }, 10000);
 
     return () => {
       alive = false;
-      clearInterval(intervalId);
+      if (timerId) clearTimeout(timerId);
     };
-  }, [visible, userScope, refreshLiveHoldings]);
+  }, [visible, userScope]);
 
-  const pendingOrRejectedOrders = useMemo(
-    () => orders.filter((ord) => !isOrderSuccessful(ord)),
+  const { pendingOrRejectedOrders, openHoldings } = useMemo(
+    () => buildTradeLifecycle(orders),
     [orders]
   );
 
@@ -217,9 +229,25 @@ export default function HoldingsModal({
               Holdings
             </Text>
             <Text style={styles.headerSub} numberOfLines={1}>
-              Pending &amp; Rejected Orders
+              Pending &amp; Active Holdings
             </Text>
           </View>
+
+          <TouchableOpacity
+            onPress={() => openAlertsModal()}
+            style={styles.headerBtn}
+            hitSlop={HIT_SLOP}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="notifications-outline" size={19} color="#34D399" />
+            {activeAlertCount > 0 && (
+              <View style={styles.alertBadge}>
+                <Text style={styles.alertBadgeText}>
+                  {activeAlertCount > 9 ? '9+' : activeAlertCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
 
           <TouchableOpacity
             onPress={handleManualRefresh}
@@ -244,20 +272,138 @@ export default function HoldingsModal({
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {pendingOrRejectedOrders.length === 0 ? (
+          {pendingOrRejectedOrders.length === 0 && openHoldings.length === 0 ? (
             <View style={styles.emptyCard}>
               <MaterialCommunityIcons
                 name="briefcase-outline"
                 size={38}
                 color="#64748B"
               />
-              <Text style={styles.emptyTitle}>No Pending / Rejected Orders</Text>
+              <Text style={styles.emptyTitle}>No Pending / Active Holdings</Text>
               <Text style={styles.emptySub}>
-                Yahan sirf Pending ya Rejected orders show hote hain. Abhi koi Pending ya Rejected order nahi hai.
+                Yahan Pending orders aur woh stocks dikhte hain jo Buy ya Sell ho chuke hain. Dono complete hone par Order Report me Fully Executed dikhega.
               </Text>
             </View>
           ) : (
-            pendingOrRejectedOrders.map((ord) => {
+            <>
+              {openHoldings.map((h) => {
+                const isBought = !h.isShort;
+                const diffPrefix = h.pnl >= 0 ? '+' : '';
+                const pctPrefix = h.pnlPct >= 0 ? '+' : '';
+                return (
+                  <View key={h.key} style={styles.holdingBox}>
+                    <View style={styles.topSection}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.stockTitle} numberOfLines={1}>
+                          {h.symbol}
+                        </Text>
+                        <Text style={styles.exchangeLabel} numberOfLines={1}>
+                          {h.exchange} · {h.stockName}
+                        </Text>
+                      </View>
+
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={styles.liveCmpText}>
+                          {formatPricePlain(h.livePrice > 0 ? h.livePrice : h.avgBuyPrice)}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.deltaText,
+                            { color: h.isProfit ? '#10B981' : '#EF4444' },
+                          ]}
+                        >
+                          {diffPrefix}
+                          {h.pnl.toFixed(2)} ({pctPrefix}
+                          {h.pnlPct.toFixed(2)}%)
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.divider} />
+
+                    <View style={styles.bottomRows}>
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>Status</Text>
+                        <Text
+                          style={[
+                            styles.metricVal,
+                            { color: isBought ? '#34D399' : '#FB7185' },
+                          ]}
+                        >
+                          {isBought ? 'Bought · Sell Pending' : 'Sold · Buy Pending'}
+                        </Text>
+                      </View>
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>Quantity</Text>
+                        <Text style={styles.metricVal}>{h.qty}</Text>
+                      </View>
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>
+                          {isBought ? 'Buy Price (₹)' : 'Sell Price (₹)'}
+                        </Text>
+                        <Text style={styles.metricVal}>{formatPricePlain(h.avgBuyPrice)}</Text>
+                      </View>
+                      <View style={styles.metricRow}>
+                        <Text style={styles.metricLabel}>Current Value (₹)</Text>
+                        <Text style={styles.metricVal}>{formatPricePlain(h.currentValue)}</Text>
+                      </View>
+                    </View>
+
+                    {/* Buy / Sell Action Pair: completed leg disabled, opposite leg active */}
+                    <View style={styles.cardActionRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.tradeActionBtn,
+                          isBought ? styles.tradeActionDisabled : styles.buyActiveBtn,
+                        ]}
+                        disabled={isBought}
+                        onPress={() => onSelectSell && onSelectSell({ ...h, nextAction: 'Buy' })}
+                        activeOpacity={0.82}
+                      >
+                        <Ionicons
+                          name={isBought ? 'checkmark-circle' : 'arrow-up-circle-outline'}
+                          size={15}
+                          color={isBought ? '#64748B' : '#052E16'}
+                        />
+                        <Text
+                          style={[
+                            styles.tradeActionText,
+                            isBought ? styles.tradeActionDisabledText : styles.buyActiveText,
+                          ]}
+                        >
+                          Buy
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.tradeActionBtn,
+                          !isBought ? styles.tradeActionDisabled : styles.sellActiveBtn,
+                        ]}
+                        disabled={!isBought}
+                        onPress={() => onSelectSell && onSelectSell({ ...h, nextAction: 'Sell' })}
+                        activeOpacity={0.82}
+                      >
+                        <Ionicons
+                          name={!isBought ? 'checkmark-circle' : 'arrow-down-circle-outline'}
+                          size={15}
+                          color={!isBought ? '#64748B' : '#FFFFFF'}
+                        />
+                        <Text
+                          style={[
+                            styles.tradeActionText,
+                            !isBought ? styles.tradeActionDisabledText : styles.sellActiveText,
+                          ]}
+                        >
+                          Sell
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })}
+
+              {pendingOrRejectedOrders.map((ord) => {
               const isRejected = String(ord?.status || '').toLowerCase() === 'rejected';
               const actionLabel = ord.action || (ord.side === 'SELL' ? 'Sell' : 'Buy');
               const isSell = actionLabel === 'Sell';
@@ -363,7 +509,8 @@ export default function HoldingsModal({
                   ) : null}
                 </View>
               );
-            })
+              })}
+            </>
           )}
         </ScrollView>
 
@@ -522,6 +669,23 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(30, 41, 59, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  alertBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#052E16',
   },
   headerTitle: {
     fontSize: 17,
@@ -760,5 +924,41 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: '#FFFFFF',
+  },
+  tradeActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  buyActiveBtn: {
+    backgroundColor: '#34D399',
+    borderColor: '#34D399',
+  },
+  sellActiveBtn: {
+    backgroundColor: '#E11D48',
+    borderColor: '#FB7185',
+  },
+  tradeActionDisabled: {
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    borderColor: 'rgba(148, 163, 184, 0.18)',
+    opacity: 0.65,
+  },
+  tradeActionText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  buyActiveText: {
+    color: '#052E16',
+  },
+  sellActiveText: {
+    color: '#FFFFFF',
+  },
+  tradeActionDisabledText: {
+    color: '#64748B',
   },
 });

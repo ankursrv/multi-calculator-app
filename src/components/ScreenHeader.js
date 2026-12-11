@@ -64,6 +64,8 @@ export default function ScreenHeader({
   icon = 'calculator-variant',
   onBack,
   onReset,
+  onAlerts,
+  alertBadgeCount = 0,
   theme = 'amber',
 }) {
   const t = THEMES[theme] || THEMES.amber;
@@ -118,6 +120,26 @@ export default function ScreenHeader({
           </View>
         </View>
 
+        {onAlerts && (
+          <TouchableOpacity
+            onPress={onAlerts}
+            style={styles.sideBtn}
+            hitSlop={HIT_SLOP}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Price alerts"
+          >
+            <Ionicons name="notifications-outline" size={20} color={t.sideIconColor} />
+            {alertBadgeCount > 0 && (
+              <View style={styles.alertBadge}>
+                <Text style={styles.alertBadgeText}>
+                  {alertBadgeCount > 9 ? '9+' : alertBadgeCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        )}
+
         {onReset && (
           <TouchableOpacity onPress={onReset} style={styles.sideBtn} hitSlop={HIT_SLOP} activeOpacity={0.7}>
             <Ionicons name="refresh" size={20} color={t.sideIconColor} />
@@ -153,6 +175,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(30, 41, 59, 0.6)',
+  },
+  alertBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#052E16',
   },
   logoGradient: {
     width: 44,

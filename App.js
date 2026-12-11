@@ -20,6 +20,7 @@ import { Colors } from './src/theme/colors';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import DrawerContext from './src/context/DrawerContext';
 import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
+import { PriceAlertProvider } from './src/context/PriceAlertContext';
 import { DEFAULT_CITY, getGrahaRashiChakra, warmPanchangDays } from './src/utils/hinduPanchang';
 import SideDrawer from './src/components/SideDrawer';
 
@@ -558,7 +559,9 @@ function MainApp() {
       <SafeAreaProvider>
         <AuthProvider>
           <LanguageProvider>
-            <MainApp />
+            <PriceAlertProvider>
+              <MainApp />
+            </PriceAlertProvider>
           </LanguageProvider>
         </AuthProvider>
       </SafeAreaProvider>
