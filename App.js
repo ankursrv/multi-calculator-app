@@ -20,6 +20,7 @@ import { Colors } from './src/theme/colors';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import DrawerContext from './src/context/DrawerContext';
 import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
+import { PriceAlertProvider } from './src/context/PriceAlertContext';
 import { DEFAULT_CITY, getGrahaRashiChakra, warmPanchangDays } from './src/utils/hinduPanchang';
 import SideDrawer from './src/components/SideDrawer';
 
@@ -35,6 +36,8 @@ import KharchaTrackerScreen from './src/screens/KharchaTrackerScreen';
 import FdCalculator from './src/screens/FdCalculator';
 import GoldRateScreen from './src/screens/GoldRateScreen';
 import TyohaarCalendarScreen from './src/screens/TyohaarCalendarScreen';
+import StockMarketScreen from './src/screens/StockMarketScreen';
+import OrderDetailsScreen from './src/screens/OrderDetailsScreen';
 
 // Global Web Style to remove focus-visible outlines from all input boxes
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -80,17 +83,24 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 function MainApp() {
   const insets = useSafeAreaInsets();
   const { expensesStorageKey } = useAuth();
-  const { language } = useLanguage();
+  const { language, setActiveScreen } = useLanguage();
 
   const [currentScreen, setCurrentScreen] = useState('home');
+  const [orderForDetails, setOrderForDetails] = useState(null);
+  const [orderReportSourceScreen, setOrderReportSourceScreen] = useState('home');
   const [activeBottomTab, setActiveBottomTab] = useState('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const sideDrawerRef = useRef(null);
 
-  // App-wide side drawer controls (ScreenHeader reads openDrawer from this)
+  // App-wide side drawer controls (ScreenHeader & Intraday Buy/Sell read from this)
   const drawerValue = useMemo(
     () => ({
       openDrawer: () => setDrawerOpen(true),
       closeDrawer: () => setDrawerOpen(false),
+      openTradeOrder: (draft) => {
+        setDrawerOpen(true);
+        sideDrawerRef.current?.openExternalTrade(draft);
+      },
     }),
     []
   );
@@ -98,10 +108,12 @@ function MainApp() {
   // Shared Smart Bill / Khata State — khaali shuru, entries user khud add karega
   const [billList, setBillList] = useState([]);
 
-  // Smooth Screen Transition Animation (entrance-only fade + slide)
+  // Smooth Screen Transition Animation (starts strictly after new screen commits)
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const slideAnim = useRef(new Animated.Value(0)).current;
   const transitionRef = useRef(null);
+  const rafRef = useRef(null);
+  const hasMountedScreenRef = useRef(false);
   const currentScreenRef = useRef('home');
   const historyRef = useRef(['home']);
 
@@ -133,7 +145,7 @@ function MainApp() {
   }, [language, currentScreen]);
 
 
-    const switchScreen = (screenId, isBack = false) => {
+    const switchScreen = (screenId) => {
       if (currentScreenRef.current === screenId) return;
       currentScreenRef.current = screenId;
 
@@ -142,35 +154,19 @@ function MainApp() {
         setActiveBottomTab(screenId);
       }
 
-      // Switch content immediately, then animate ONLY the new screen in.
-      // No fade-out phase = zero blank/hidden delay and no double-latency feel.
-      setCurrentScreen(screenId);
-
-      // Stop any in-flight animation so rapid taps never stack/glitch transitions
+      // Stop any in-flight animation/frame and hide pre-swap frame so old screen never flashes
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       if (transitionRef.current) transitionRef.current.stop();
 
-      // Back must feel instant: start nearly visible with a short travel.
-      // Forward navigation keeps the fuller 220ms entrance.
-      const duration = isBack ? 140 : 220;
-      fadeAnim.setValue(isBack ? 0.88 : 0);
-      slideAnim.setValue(isBack ? -6 : 14);
+      fadeAnim.setValue(0);
+      slideAnim.setValue(-Math.min(72, Math.round(screenWidth * 0.16)));
 
-      transitionRef.current = Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration,
-          isInteraction: false,
-          useNativeDriver: true,
-        }),
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration,
-          easing: Easing.out(Easing.quad),
-          isInteraction: false,
-          useNativeDriver: true,
-        }),
-      ]);
-      transitionRef.current.start();
+      // Switch screen & update per-screen language scope in the same batch
+      setActiveScreen(screenId);
+      setCurrentScreen(screenId);
     };
 
     const navigateTo = (screenId) => {
@@ -186,7 +182,7 @@ function MainApp() {
         }
       }
 
-      switchScreen(screenId, false);
+      switchScreen(screenId);
     };
 
     const goBack = () => {
@@ -198,20 +194,78 @@ function MainApp() {
       if (historyRef.current.length > 1) {
         historyRef.current.pop(); // remove current screen
         const prevScreen = historyRef.current[historyRef.current.length - 1];
-        switchScreen(prevScreen, true);
+        switchScreen(prevScreen);
         return true;
       }
 
       // Fallback: if on another screen but history <= 1, go back to home
       historyRef.current = ['home'];
-      switchScreen('home', true);
+      switchScreen('home');
       return true;
     };
 
+    const navigateToOrderDetails = (order) => {
+      setOrderReportSourceScreen(currentScreenRef.current);
+      setOrderForDetails(order);
+      currentScreenRef.current = 'order-details';
+      historyRef.current.push('order-details');
+      if (historyRef.current.length > 30) {
+        historyRef.current.splice(1, 1);
+      }
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (transitionRef.current) transitionRef.current.stop();
+      fadeAnim.setValue(0);
+      slideAnim.setValue(-Math.min(72, Math.round(screenWidth * 0.16)));
+      setActiveScreen('order-details');
+      setCurrentScreen('order-details');
+    };
+
+    useEffect(() => {
+      if (!hasMountedScreenRef.current) {
+        hasMountedScreenRef.current = true;
+        return undefined;
+      }
+
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        transitionRef.current = Animated.parallel([
+          Animated.timing(fadeAnim, {
+            toValue: 1,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            isInteraction: false,
+            useNativeDriver: true,
+          }),
+          Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            isInteraction: false,
+            useNativeDriver: true,
+          }),
+        ]);
+        transitionRef.current.start();
+      });
+
+      return () => {
+        if (rafRef.current) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        if (transitionRef.current) transitionRef.current.stop();
+      };
+    }, [currentScreen, fadeAnim, slideAnim]);
+
     useEffect(() => {
       const onBackPress = () => {
-        // Drawer open? Close it first instead of leaving the screen
+        // Drawer open? Pop one step inside SideDrawer modals first before closing drawer
         if (drawerOpen) {
+          if (sideDrawerRef.current && sideDrawerRef.current.handleBackPress()) {
+            return true;
+          }
           setDrawerOpen(false);
           return true;
         }
@@ -292,7 +346,7 @@ function MainApp() {
             styles.contentContainer,
             {
               opacity: fadeAnim,
-              transform: [{ translateY: slideAnim }],
+              transform: [{ translateX: slideAnim }],
             },
           ]}
         >
@@ -338,6 +392,25 @@ function MainApp() {
 
           {currentScreen === 'calendar' && (
           <TyohaarCalendarScreen onBack={() => goBack()} />
+          )}
+
+          {currentScreen === 'stock' && (
+          <StockMarketScreen onBack={() => goBack()} />
+          )}
+
+          {currentScreen === 'order-details' && (
+            <OrderDetailsScreen
+              order={orderForDetails}
+              onBack={() => {
+                setOrderForDetails(null);
+                const sourceScreen = orderReportSourceScreen || 'home';
+                setActiveScreen(sourceScreen);
+                setCurrentScreen(sourceScreen);
+                currentScreenRef.current = sourceScreen;
+                setDrawerOpen(true);
+                sideDrawerRef.current?.openOrderReport();
+              }}
+            />
           )}
         </Animated.View>
 
@@ -467,10 +540,14 @@ function MainApp() {
         })()}
           </SafeAreaView>
 
-          {/* App-wide left-to-right drawer (language + quick navigation) */}
+          {/* App-wide left-to-right drawer (theme matches Home card + stock tools only on Stock screen) */}
           <SideDrawer
+            ref={sideDrawerRef}
             visible={drawerOpen}
+            currentScreen={currentScreen}
+            isStockScreen={currentScreen === 'stock' || currentScreen === 'order-details'}
             onClose={() => setDrawerOpen(false)}
+            onOpenOrderDetails={navigateToOrderDetails}
           />
         </View>
       </DrawerContext.Provider>
@@ -482,7 +559,9 @@ function MainApp() {
       <SafeAreaProvider>
         <AuthProvider>
           <LanguageProvider>
-            <MainApp />
+            <PriceAlertProvider>
+              <MainApp />
+            </PriceAlertProvider>
           </LanguageProvider>
         </AuthProvider>
       </SafeAreaProvider>

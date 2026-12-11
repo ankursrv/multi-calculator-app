@@ -89,6 +89,7 @@ export default function SmartKhataScreen({ billList = [], onClearBill, onRemoveI
         title="Smart Khata"
         subtitle="सामान की लिस्ट, कुल बिल एवं स्प्लिट हिसाब"
         icon="book-account"
+        theme="violet"
         onBack={onBack}
       />
 
@@ -96,7 +97,7 @@ export default function SmartKhataScreen({ billList = [], onClearBill, onRemoveI
 
         {/* Bill Hero Card */}
         <LinearGradient
-          colors={Colors.gradientCardColors}
+          colors={['#8B5CF6', '#7C3AED', '#4C1D95']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.heroCard}
@@ -136,7 +137,7 @@ export default function SmartKhataScreen({ billList = [], onClearBill, onRemoveI
               />
             </View>
             <TouchableOpacity style={styles.addBtn} onPress={handleAdd} activeOpacity={0.8}>
-              <Ionicons name="add" size={24} color="#030712" />
+              <Ionicons name="add" size={24} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
 
@@ -178,7 +179,7 @@ export default function SmartKhataScreen({ billList = [], onClearBill, onRemoveI
             {hasItems && (
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <TouchableOpacity style={styles.actionPill} onPress={handleShare}>
-                  <Ionicons name="share-social-outline" size={14} color={Colors.amber} />
+                  <Ionicons name="share-social-outline" size={14} color="#C4B5FD" />
                   <Text style={styles.actionPillText}>{t('Share')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.clearPill} onPress={handleClearAll}>
@@ -352,16 +353,16 @@ const styles = StyleSheet.create({
     height: 20,
     paddingHorizontal: 6,
     borderRadius: 10,
-    backgroundColor: 'rgba(245, 158, 11, 0.18)',
+    backgroundColor: 'rgba(167, 139, 250, 0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderColor: 'rgba(167, 139, 250, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   countBadgeText: {
     fontSize: 11,
     fontWeight: '800',
-    color: Colors.amber,
+    color: '#C4B5FD',
   },
   formRow: {
     flexDirection: 'row',
@@ -399,10 +400,10 @@ const styles = StyleSheet.create({
     zIndex: 1,
     fontSize: 13,
     fontWeight: '700',
-    color: Colors.amber,
+    color: '#A78BFA',
   },
   addBtn: {
-    backgroundColor: Colors.amber,
+    backgroundColor: '#7C3AED',
     width: 42,
     height: 42,
     borderRadius: 12,
@@ -438,8 +439,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   splitChipActive: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-    borderColor: Colors.amber,
+    backgroundColor: 'rgba(167, 139, 250, 0.2)',
+    borderColor: '#A78BFA',
   },
   splitChipText: {
     fontSize: 13,
@@ -447,7 +448,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   splitChipTextActive: {
-    color: Colors.amber,
+    color: '#C4B5FD',
   },
   listHeader: {
     flexDirection: 'row',
@@ -459,14 +460,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: 'rgba(167, 139, 250, 0.16)',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
   },
   actionPillText: {
     fontSize: 11,
-    color: Colors.amber,
+    color: '#C4B5FD',
     fontWeight: '700',
   },
   clearPill: {
@@ -545,7 +546,7 @@ const styles = StyleSheet.create({
   billItemCost: {
     fontSize: 15,
     fontWeight: '800',
-    color: Colors.amber,
+    color: '#C4B5FD',
   },
   deleteBtn: {
     padding: 4,

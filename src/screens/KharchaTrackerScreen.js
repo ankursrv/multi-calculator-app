@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   StyleSheet,
   View,
+  Image,
   TouchableOpacity,
   Pressable,
   ScrollView,
@@ -23,6 +24,12 @@ import {
 import { Text, TextInput } from '../components/I18nText';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Svg, {
+  Defs,
+  RadialGradient,
+  Rect,
+  Stop,
+} from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File as FsFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -1097,88 +1104,131 @@ export default function KharchaTrackerScreen({ onBack }) {
         </View>
 
         {/* Hero Card — month total + Settlement Overview */}
-        <LinearGradient
-          colors={['#34D399', '#059669', '#047857']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.heroCard}
-        >
-          <Text style={styles.heroWatermark} numberOfLines={1}>
-            ₹
-          </Text>
+        <View style={styles.heroCard}>
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Image
+              source={require('../../assets/hero-expense-bg.webp')}
+              resizeMode="cover"
+              style={styles.heroBgImage}
+            />
+            <LinearGradient
+              colors={['rgba(6, 95, 70, 0.48)', 'rgba(4, 78, 59, 0.58)', 'rgba(2, 44, 34, 0.68)']}
+              locations={[0, 0.5, 1]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
+              <Defs>
+                <RadialGradient id="heroGlowBg" cx="14%" cy="0%" r="68%">
+                  <Stop offset="0%" stopColor="#34D399" stopOpacity="0.24" />
+                  <Stop offset="65%" stopColor="#34D399" stopOpacity="0" />
+                </RadialGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#heroGlowBg)" />
+            </Svg>
+          </View>
+          <View pointerEvents="none" style={styles.heroGlowRing} />
 
-          {/* Main Row: Label + Total + Settle Due on Left | Paid, Pending, Entries & Paid on Right */}
-          <View style={styles.heroMainRow}>
-            <View style={styles.heroTotalWrap}>
+          <View style={styles.heroInner}>
+            {/* Header Row: Month Chip + Total Expense · N Entries on Left | Settle Due / Settled on Right */}
+          <View style={styles.heroHeaderRow}>
+            <View style={styles.heroEyebrowWrap}>
+              <View style={styles.heroMonthChip}>
+                <Text style={styles.heroMonthChipText} numberOfLines={1}>
+                  {language === 'hi' ? MONTHS_HI[selMonth - 1] : MONTHS_EN[selMonth - 1]} {selYear}
+                </Text>
+              </View>
               <Text
                 style={styles.heroLabel}
                 numberOfLines={1}
                 adjustsFontSizeToFit
-                minimumFontScale={0.8}
+                minimumFontScale={0.78}
               >
-                {language === 'hi'
-                  ? `${MONTHS_HI[selMonth - 1]} ${selYear} का कुल खर्चा`
-                  : `Total expense · ${MONTHS_EN[selMonth - 1]} ${selYear}`}
+                {language === 'hi' ? 'कुल खर्चा' : 'Total expense'}{' '}
+                <Text style={styles.heroLabelMuted}>
+                  · {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+                </Text>
               </Text>
+            </View>
 
+            {pendingTotal > 0 || pendingCount > 0 ? (
+              <TouchableOpacity
+                style={styles.heroSettleBtnOuter}
+                onPress={openSettleModalForMonth}
+                activeOpacity={0.85}
+              >
+                <LinearGradient
+                  colors={['#FFFFFF', '#ECFDF5']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 0, y: 1 }}
+                  style={styles.heroSettleBtn}
+                >
+                  <Ionicons name="flash" size={11} color="#F59E0B" />
+                  <Text style={styles.heroSettleBtnText}>Settle Due</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            ) : entries.length > 0 ? (
+              <View style={styles.allSettledPill}>
+                <Ionicons name="checkmark-circle-outline" size={12} color="#FFFFFF" />
+                <Text style={styles.allSettledText}>All Settled 🎉</Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Main Row: Total Amount | Gradient Divider | Paid & Pending Breakdown */}
+          <View style={styles.heroMainRow}>
+            <View style={styles.heroTotalWrap}>
               <Text
                 style={styles.heroTotal}
                 numberOfLines={1}
                 adjustsFontSizeToFit
-                minimumFontScale={0.65}
+                minimumFontScale={0.58}
               >
-                {fmt(monthTotal)}
+                <Text style={styles.heroCurrency}>₹</Text>
+                {monthTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
               </Text>
-
-              {pendingTotal > 0 ? (
-                <TouchableOpacity
-                  style={styles.heroSettleBtn}
-                  onPress={openSettleModalForMonth}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="flash" size={12} color="#022C22" />
-                  <Text style={styles.heroSettleBtnText}>Settle Due</Text>
-                </TouchableOpacity>
-              ) : entries.length > 0 && pendingTotal === 0 ? (
-                <View style={styles.allSettledPill}>
-                  <Ionicons name="checkmark-circle-outline" size={13} color="#FFFFFF" />
-                  <Text style={styles.allSettledText}>All Settled 🎉</Text>
-                </View>
-              ) : null}
             </View>
 
             {entries.length > 0 ? (
-              <View style={styles.heroStatsCol}>
-                <View style={styles.heroAmountsGrid}>
-                  <View style={styles.heroAmountsSubCol}>
-                    <View style={styles.heroStatLeft}>
-                      <View style={styles.heroGreenDot} />
-                      <Text style={styles.heroStatLabel}>Paid</Text>
+              <>
+                <LinearGradient
+                  colors={['rgba(255, 255, 255, 0)', 'rgba(255, 255, 255, 0.24)', 'rgba(255, 255, 255, 0)']}
+                  locations={[0, 0.5, 1]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 0, y: 1 }}
+                  style={styles.heroDividerV}
+                />
+
+                <View style={styles.heroStatsCol}>
+                  <View style={styles.heroAmountsGrid}>
+                    <View style={styles.heroAmountsSubCol}>
+                      <View style={styles.heroStatLeft}>
+                        <View style={styles.heroGreenDot} />
+                        <Text style={styles.heroStatLabel}>Paid</Text>
+                      </View>
+                      <View style={styles.heroStatLeft}>
+                        <View style={styles.heroAmberDot} />
+                        <Text style={styles.heroStatLabel}>Pending</Text>
+                      </View>
                     </View>
-                    <View style={styles.heroStatLeft}>
-                      <View style={styles.heroAmberDot} />
-                      <Text style={styles.heroStatLabel}>Pending</Text>
-                    </View>
-                    <View style={styles.heroStatLeft}>
-                      <View style={styles.heroNeutralDot} />
-                      <Text style={styles.heroStatLabel}>
-                        {entries.length === 1 ? 'Entry' : 'Entries'}
+
+                    <View style={styles.heroAmountsValCol}>
+                      <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
+                        {fmt(paidTotal)}
+                      </Text>
+                      <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
+                        {fmt(pendingTotal)}
                       </Text>
                     </View>
-                    <View style={styles.heroStatLeft}>
-                      <View style={styles.heroGreenDot} />
-                      <Text style={styles.heroStatLabel}>Paid</Text>
+
+                    <View style={styles.heroAmountsCountCol}>
+                      <Text style={styles.heroStatCount}>({paidCount})</Text>
+                      <Text style={styles.heroStatCount}>({pendingCount})</Text>
                     </View>
                   </View>
-
-                  <View style={styles.heroAmountsSubCol}>
-                    <Text style={styles.heroStatValue}>{fmt(paidTotal)}</Text>
-                    <Text style={styles.heroStatValue}>{fmt(pendingTotal)}</Text>
-                    <Text style={styles.heroStatValue}>{entries.length}</Text>
-                    <Text style={styles.heroStatValue}>{paidCount}</Text>
-                  </View>
                 </View>
-              </View>
+              </>
             ) : (
               <Text style={styles.heroItemCount}>0 Entries</Text>
             )}
@@ -1188,11 +1238,11 @@ export default function KharchaTrackerScreen({ onBack }) {
           {entries.length > 0 && (() => {
             const paidPct = monthTotal > 0
               ? Math.min(100, Math.max(0, Math.round((paidTotal / monthTotal) * 100)))
-              : pendingTotal === 0
+              : pendingCount === 0
                 ? 100
                 : 0;
-            const hasPending = pendingTotal > 0;
-            const dotSize = 10;
+            const hasPending = pendingTotal > 0 || pendingCount > 0;
+            const dotSize = 11;
             const dotWrapSize = 24;
             const tipX = (progressTrackWidth * paidPct) / 100;
             const dotCenterX = Math.max(
@@ -1203,7 +1253,7 @@ export default function KharchaTrackerScreen({ onBack }) {
               progressTrackWidth > 0 ? dotCenterX - dotWrapSize / 2 : 0;
             const pulseScale = pulseAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [0.75, 2.65],
+              outputRange: [0.75, 2.5],
             });
             const pulseOpacity = pulseAnim.interpolate({
               inputRange: [0, 0.35, 1],
@@ -1220,7 +1270,13 @@ export default function KharchaTrackerScreen({ onBack }) {
                   }}
                 >
                   <View style={styles.heroProgressTrack}>
-                    <View style={[styles.heroProgressFill, { width: `${paidPct}%` }]} />
+                    <LinearGradient
+                      colors={['#34D399', '#A7F3D0', '#FFFFFF']}
+                      locations={[0, 0.65, 1]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={[styles.heroProgressFill, { width: `${paidPct}%` }]}
+                    />
                   </View>
                   {progressTrackWidth > 0 && (
                     <View
@@ -1243,11 +1299,14 @@ export default function KharchaTrackerScreen({ onBack }) {
                     </View>
                   )}
                 </View>
-                <Text style={styles.heroPercentText}>{paidPct}% Paid</Text>
+                <Text style={styles.heroPercentText}>
+                  {paidPct}% <Text style={styles.heroPercentMuted}>Paid</Text>
+                </Text>
               </View>
             );
           })()}
-        </LinearGradient>
+          </View>
+        </View>
 
         {/* Add Expense Card with date pill — joined members can add too */}
         <View style={styles.card}>
@@ -2502,58 +2561,134 @@ const styles = StyleSheet.create({
 
   // Hero
   heroCard: {
-    borderRadius: 22,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+    width: '100%',
+    backgroundColor: '#022C22',
+    borderRadius: 24,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(167, 243, 208, 0.25)',
     overflow: 'hidden',
+    shadowColor: '#022C22',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.38,
+    shadowRadius: 22,
+    elevation: 10,
   },
-  heroWatermark: {
+  heroInner: {
+    paddingTop: 18,
+    paddingHorizontal: 20,
+    paddingBottom: 17,
+  },
+  heroBgImage: {
+    width: '100%',
+    height: '100%',
+  },
+  heroGlowRing: {
     position: 'absolute',
-    right: 12,
-    bottom: -24,
-    fontSize: 120,
-    fontWeight: '900',
-    color: 'rgba(255, 255, 255, 0.1)',
-    lineHeight: 130,
+    right: -32,
+    top: -40,
+    width: 162,
+    height: 162,
+    borderRadius: 81,
+    backgroundColor: 'rgba(110, 231, 183, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 243, 208, 0.14)',
+  },
+  heroHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 16,
+  },
+  heroEyebrowWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  heroMonthChip: {
+    backgroundColor: 'rgba(16, 185, 129, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 243, 208, 0.25)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+  },
+  heroMonthChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    color: '#A7F3D0',
+    includeFontPadding: false,
   },
   heroLabel: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    fontWeight: '700',
+    flexShrink: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    letterSpacing: -0.1,
     color: 'rgba(255, 255, 255, 0.9)',
     includeFontPadding: false,
-    marginBottom: 2,
+  },
+  heroLabelMuted: {
+    color: 'rgba(255, 255, 255, 0.62)',
+    fontWeight: '500',
   },
   heroMainRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+    marginBottom: 16,
   },
   heroTotalWrap: {
     flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
     alignItems: 'flex-start',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
+  },
+  heroCurrency: {
+    fontSize: 34,
+    fontWeight: '800',
+    color: '#A7F3D0',
+    includeFontPadding: false,
   },
   heroTotal: {
-    fontSize: 32,
-    lineHeight: 36,
-    fontWeight: '900',
+    fontSize: 34,
+    lineHeight: 38,
+    fontWeight: '800',
+    letterSpacing: -1.1,
     color: '#FFFFFF',
     includeFontPadding: false,
+    textShadowColor: 'rgba(0, 0, 0, 0.18)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
+  },
+  heroDividerV: {
+    width: 1,
+    height: 40,
+    flexShrink: 0,
   },
   heroItemCount: {
     fontSize: 12,
     lineHeight: 18,
-    color: 'rgba(255, 255, 255, 0.92)',
-    fontWeight: '700',
-    textAlign: 'left',
+    color: 'rgba(255, 255, 255, 0.78)',
+    fontWeight: '600',
+    textAlign: 'right',
   },
   heroPercentText: {
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.95)',
+    fontSize: 11.5,
+    color: '#ECFDF5',
     fontWeight: '800',
+    letterSpacing: -0.1,
+    includeFontPadding: false,
+  },
+  heroPercentMuted: {
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.7)',
   },
 
   // Generic card
@@ -3296,84 +3431,106 @@ const styles = StyleSheet.create({
 
   // ── Hero Breakdown & Settle Button ──
   heroStatsCol: {
-    alignItems: 'flex-start',
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    alignItems: 'flex-end',
   },
   heroAmountsGrid: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 18,
+    gap: 10,
   },
   heroAmountsSubCol: {
-    gap: 4,
+    gap: 9,
+    alignItems: 'flex-start',
+  },
+  heroAmountsValCol: {
+    gap: 9,
+    alignItems: 'flex-end',
+  },
+  heroAmountsCountCol: {
+    gap: 9,
     alignItems: 'flex-start',
   },
   heroStatLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    height: 18,
+    gap: 6,
+    height: 16,
   },
   heroGreenDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#6EE7B7',
+    backgroundColor: '#34D399',
+    shadowColor: '#34D399',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.85,
+    shadowRadius: 6,
   },
   heroAmberDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#FDE047',
-  },
-  heroNeutralDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    backgroundColor: '#FACC15',
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.85,
+    shadowRadius: 6,
   },
   heroStatLabel: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    fontWeight: '700',
-    color: 'rgba(255, 255, 255, 0.9)',
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.88)',
     includeFontPadding: false,
   },
   heroStatValue: {
-    fontSize: 13.5,
-    lineHeight: 18,
-    height: 18,
-    fontWeight: '900',
+    fontSize: 12.5,
+    lineHeight: 16,
+    height: 16,
+    fontWeight: '800',
     color: '#FFFFFF',
-    textAlign: 'left',
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  heroStatCount: {
+    fontSize: 11,
+    lineHeight: 16,
+    height: 16,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.62)',
+    fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
   heroProgressRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginTop: 6,
+    marginTop: 2,
   },
   heroProgressWrap: {
     flex: 1,
     position: 'relative',
     justifyContent: 'center',
-    height: 24,
+    height: 22,
     overflow: 'visible',
   },
   heroProgressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    height: 5.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     overflow: 'hidden',
   },
   heroProgressFill: {
     height: '100%',
-    borderRadius: 3,
-    backgroundColor: '#D1FAE5',
+    borderRadius: 999,
   },
   heroProgressDotWrap: {
     position: 'absolute',
-    top: 0,
+    top: -1,
     width: 24,
     height: 24,
     alignItems: 'center',
@@ -3387,54 +3544,64 @@ const styles = StyleSheet.create({
     borderRadius: 7,
   },
   heroProgressPulsePending: {
-    backgroundColor: 'rgba(251, 191, 36, 0.9)',
+    backgroundColor: 'rgba(250, 204, 21, 0.45)',
   },
   heroProgressPulsePaid: {
-    backgroundColor: 'rgba(236, 253, 245, 0.88)',
+    backgroundColor: 'rgba(236, 253, 245, 0.72)',
   },
   heroProgressDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
     borderWidth: 1.5,
   },
   heroProgressDotPending: {
-    backgroundColor: '#FBBF24',
-    borderColor: '#FEF08A',
+    backgroundColor: '#FACC15',
+    borderColor: '#FFFFFF',
   },
   heroProgressDotPaid: {
     backgroundColor: '#ECFDF5',
-    borderColor: '#6EE7B7',
+    borderColor: '#FFFFFF',
+  },
+  heroSettleBtnOuter: {
+    flexShrink: 0,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+    overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    elevation: 4,
   },
   heroSettleBtn: {
-    marginTop: 5,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 4.5,
-    paddingHorizontal: 11,
-    borderRadius: 999,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
   },
   heroSettleBtnText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '800',
-    color: '#065F46',
+    color: '#022C22',
+    includeFontPadding: false,
   },
   allSettledPill: {
-    marginTop: 5,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-    paddingVertical: 4,
+    borderColor: 'rgba(167, 243, 208, 0.32)',
+    paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 999,
   },
   allSettledText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '800',
     color: '#FFFFFF',
   },

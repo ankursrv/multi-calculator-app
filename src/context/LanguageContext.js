@@ -9,7 +9,13 @@ import React, {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import screenTranslations from '../i18n';
 
-const STORAGE_KEY = '@multi-calc/app-language';
+const SCREEN_LANGUAGES_KEY = '@multi-calc/screen-languages';
+const DEFAULT_LANGUAGE = 'en';
+
+function normalizeScreenKey(screenId) {
+  if (!screenId) return 'home';
+  return screenId === 'order-details' ? 'stock' : screenId;
+}
 
 /**
  * English string -> { en, hi } translation.
@@ -57,8 +63,11 @@ export const TRANSLATIONS = {
   'Loan & EMI': { en: 'Loan & EMI', hi: 'लोन और ईएमआई' },
   'Discount & GST': { en: 'Discount & GST', hi: 'छूट और जीएसटी' },
   'Unit Converter': { en: 'Unit Converter', hi: 'यूनिट कन्वर्टर' },
+  'Stock Market': { en: 'Stock Market', hi: 'स्टॉक मार्केट AI' },
 
   // ── Screen subtitles ───────────────────────────────────
+  'NSE & BSE · AI Analysis & Risk Planner':
+    { en: 'NSE & BSE · AI Analysis & Risk Planner', hi: 'NSE & BSE · AI विश्लेषण और जोखिम प्लानर' },
   'Quick & Accurate Maths': { en: 'Quick & Accurate Maths', hi: 'तेज़ और सटीक गणित' },
   'सामान का भाव - वजन और मूल्य कैलकुलेटर':
     { en: 'Item price · weight & value calculator', hi: 'सामान का भाव - वजन और मूल्य कैलकुलेटर' },
@@ -85,22 +94,32 @@ export const TRANSLATIONS = {
 const ALL_TRANSLATIONS = { ...screenTranslations, ...TRANSLATIONS };
 
 const LanguageContext = createContext({
-  language: 'hi',
+  language: DEFAULT_LANGUAGE,
   setLanguage: () => {},
+  setActiveScreen: () => {},
   t: (text) => text,
 });
 
 export function LanguageProvider({ children }) {
-  // Hindi default — isliye sub-screen headers dual-language nahi dikhte
-  const [language, setLanguageState] = useState('hi');
+  // Per-screen language map — changing language inside one screen's drawer
+  // only updates that specific screen and keeps all other screens untouched.
+  const [activeScreen, setActiveScreenState] = useState('home');
+  const [languagesByScreen, setLanguagesByScreen] = useState({});
 
-  // Restore saved preference once on mount
+  const setActiveScreen = useCallback((screenId) => {
+    setActiveScreenState(normalizeScreenKey(screenId));
+  }, []);
+
+  // Restore saved per-screen preferences once on mount
   useEffect(() => {
     let alive = true;
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((saved) => {
-        if (!alive) return;
-        if (saved === 'en' || saved === 'hi') setLanguageState(saved);
+    AsyncStorage.getItem(SCREEN_LANGUAGES_KEY)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setLanguagesByScreen(parsed);
+        }
       })
       .catch(() => {});
     return () => {
@@ -108,11 +127,22 @@ export function LanguageProvider({ children }) {
     };
   }, []);
 
-  const setLanguage = useCallback((next) => {
-    if (next !== 'en' && next !== 'hi') return;
-    setLanguageState(next);
-    AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {});
-  }, []);
+  const savedLanguage = languagesByScreen[activeScreen];
+  const language =
+    savedLanguage === 'en' || savedLanguage === 'hi' ? savedLanguage : DEFAULT_LANGUAGE;
+
+  const setLanguage = useCallback(
+    (next) => {
+      if (next !== 'en' && next !== 'hi') return;
+      setLanguagesByScreen((prev) => {
+        if (prev[activeScreen] === next) return prev;
+        const updated = { ...prev, [activeScreen]: next };
+        AsyncStorage.setItem(SCREEN_LANGUAGES_KEY, JSON.stringify(updated)).catch(() => {});
+        return updated;
+      });
+    },
+    [activeScreen]
+  );
 
   const t = useCallback(
     (text) => {
@@ -138,9 +168,10 @@ export function LanguageProvider({ children }) {
     () => ({
       language,
       setLanguage,
+      setActiveScreen,
       t,
     }),
-    [language, setLanguage, t]
+    [language, setLanguage, setActiveScreen, t]
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;

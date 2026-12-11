@@ -18,6 +18,7 @@ import FdCardGlow from '../components/FdCardGlow';
 import KhataCardGlow from '../components/KhataCardGlow';
 import GoldRateCardGlow from '../components/GoldRateCardGlow';
 import TyohaarCardGlow from '../components/TyohaarCardGlow';
+import StockMarketCardGlow from '../components/StockMarketCardGlow';
 import ProfileMenuModal from '../components/ProfileMenuModal';
 import LoginModal from '../components/LoginModal';
 import EditProfileModal from '../components/EditProfileModal';
@@ -145,8 +146,8 @@ export default function HomeScreen({ onSelectScreen }) {
               <View style={styles.popularCardBody}>
                 <Text style={styles.popularCardTitle}>Kirana Calculator</Text>
 
-                <Text style={styles.popularCardDescHindi}>
-                  भाव से बचत या वजन से रुपये की लागत निकालें
+                <Text style={styles.popularCardDescHindi} numberOfLines={1}>
+                  Calculate savings by rate or cost by weight
                 </Text>
                 <Text style={styles.popularCardDescEng} numberOfLines={1}>
                   Weight (kg/gm) to Price & Rate Variation Solver
@@ -189,8 +190,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.trackerCardBody}>
                 <Text style={styles.trackerCardTitle}>Daily Expenses</Text>
-                <Text style={styles.trackerCardDescHindi}>
-                  महीने-दर-महीने खर्चा का हिसाब - हर सामान, हर कीमत
+                <Text style={styles.trackerCardDescHindi} numberOfLines={1}>
+                  Track day-by-day expenses — every item & price
                 </Text>
                 <Text style={styles.trackerCardDescEng} numberOfLines={1}>
                   Monthly & yearly expense register
@@ -232,8 +233,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.fdCardBody}>
                 <Text style={styles.fdCardTitle}>FD Calculator</Text>
-                <Text style={styles.fdCardDescHindi}>
-                  fixed deposit पर ब्याज और मैच्योरिटी राशि का हिसाब
+                <Text style={styles.fdCardDescHindi} numberOfLines={1}>
+                  Calculate interest and maturity amount on FD
                 </Text>
                 <Text style={styles.fdCardDescEng} numberOfLines={1}>
                   Fixed Deposit maturity &amp; interest planner · Banking
@@ -275,8 +276,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.khataCardBody}>
                 <Text style={styles.khataCardTitle}>Smart Khata</Text>
-                <Text style={styles.khataCardDescHindi}>
-                  बिल का हिसाब और दोस्तों में बराबर बाँटें
+                <Text style={styles.khataCardDescHindi} numberOfLines={1}>
+                  Manage item bills & split equally with friends
                 </Text>
                 <Text style={styles.khataCardDescEng} numberOfLines={1}>
                   Bill split &amp; share summary · WhatsApp ready
@@ -318,8 +319,8 @@ export default function HomeScreen({ onSelectScreen }) {
 
               <View style={styles.goldCardBody}>
                 <Text style={styles.goldCardTitle}>Live Gold-Silver Rates</Text>
-                <Text style={styles.goldCardDescHindi}>
-                  सोना-चांदी का लाइव भाव — हर शहर का दाम प्रति ग्राम
+                <Text style={styles.goldCardDescHindi} numberOfLines={1}>
+                  Live gold & silver prices per gram by city
                 </Text>
                 <Text style={styles.goldCardDescEng} numberOfLines={1}>
                   Live gold &amp; silver rates · Kanpur, Delhi, Mumbai
@@ -379,6 +380,49 @@ export default function HomeScreen({ onSelectScreen }) {
                 name="chevron-forward"
                 size={26}
                 color="#FDBA74"
+                style={{ marginLeft: 8 }}
+              />
+            </LinearGradient>
+          </TouchableOpacity>
+
+          {/* AI Stock Market — NSE / BSE Analysis & Risk Planner */}
+          <TouchableOpacity
+            style={styles.stockCardWrapper}
+            onPress={() => onSelectScreen('stock')}
+            activeOpacity={0.85}
+          >
+            <LinearGradient
+              colors={['#0B1220', '#0D2626', '#063B31']}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0, y: 0.1 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.stockCardGradient}
+            >
+              <StockMarketCardGlow />
+
+              <LinearGradient
+                colors={['#34D399', '#0D9488']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0.2, y: 1 }}
+                style={styles.stockIconBox}
+              >
+                <MaterialCommunityIcons name="chart-line" size={30} color="#FFFFFF" />
+              </LinearGradient>
+
+              <View style={styles.stockCardBody}>
+                <Text style={styles.stockCardTitle}>Stock Market</Text>
+                <Text style={styles.stockCardDescHindi} numberOfLines={1}>
+                  NSE &amp; BSE AI Stock Analysis · BUY/SELL/WAIT Signals
+                </Text>
+                <Text style={styles.stockCardDescEng} numberOfLines={1}>
+                  NIFTY, SENSEX, Scanner, Target/SL &amp; Position Sizing
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={26}
+                color="#34D399"
                 style={{ marginLeft: 8 }}
               />
             </LinearGradient>
@@ -896,6 +940,63 @@ const styles = StyleSheet.create({
   calendarCardDescEng: {
     fontSize: 11,
     color: '#FDBA74',
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  stockCardWrapper: {
+    borderRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 0,
+    elevation: 0,
+    shadowColor: 'transparent',
+    shadowOpacity: 0,
+  },
+  stockCardGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    minHeight: 88,
+    maxHeight: 104,
+    position: 'relative',
+    overflow: 'hidden',
+    ...(Platform.OS === 'web' && {
+      backgroundImage:
+        'radial-gradient(ellipse at 100% 100%, rgba(16, 185, 129, 0.38) 0%, rgba(6, 182, 212, 0) 55%), linear-gradient(115deg, #0B1220 0%, #0D2626 55%, #063B31 100%)',
+    }),
+  },
+  stockIconBox: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  stockCardBody: {
+    flex: 1,
+  },
+  stockCardTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+    marginBottom: 6,
+  },
+  stockCardDescHindi: {
+    fontSize: 12.5,
+    color: '#F8FAFC',
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  stockCardDescEng: {
+    fontSize: 11,
+    color: '#34D399',
     fontWeight: '600',
     marginTop: 3,
   },
