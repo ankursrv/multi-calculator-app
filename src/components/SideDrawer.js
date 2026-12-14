@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HIT_SLOP } from '../theme/touch';
 import { useLanguage } from '../context/LanguageContext';
 import StockMarketGuideModal from './StockMarketGuideModal';
+import MorningBriefModal from './MorningBriefModal';
 import PaperTradingModal from './PaperTradingModal';
 import OrderReportModal from './OrderReportModal';
 import HoldingsModal from './HoldingsModal';
@@ -161,7 +162,14 @@ const SideDrawer = forwardRef(function SideDrawer(
   const [expandAnim] = useState(() => new Animated.Value(0));
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [modalStack, setModalStack] = useState([]); // chronological history of 'trade' | 'holdings' | 'report' | 'portfolio' | 'guide'
-  const [tabTicks, setTabTicks] = useState({ trade: 0, holdings: 0, report: 0, portfolio: 0, guide: 0 });
+  const [tabTicks, setTabTicks] = useState({
+    trade: 0,
+    holdings: 0,
+    report: 0,
+    portfolio: 0,
+    guide: 0,
+    brief: 0,
+  });
   const [tradeDraft, setTradeDraft] = useState(null);
   const [externalOnly, setExternalOnly] = useState(false);
   const orderDetailsBackRef = useRef(null);
@@ -563,6 +571,29 @@ const SideDrawer = forwardRef(function SideDrawer(
                 </LinearGradient>
               </TouchableOpacity>
 
+              {/* Morning Brief (Daily pre-market report) */}
+              <TouchableOpacity
+                style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
+                onPress={() => openRootModal('brief')}
+                activeOpacity={0.82}
+              >
+                <LinearGradient
+                  colors={theme.cardGradient}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.menuCardGrad}
+                >
+                  <MaterialCommunityIcons name="weather-sunset-up" size={20} color={theme.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.menuTitle}>Morning Brief</Text>
+                    <Text style={styles.menuSub} numberOfLines={2}>
+                      9:15 se pehle ka buy / sell plan, SL aur targets
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.accent} />
+                </LinearGradient>
+              </TouchableOpacity>
+
               {/* Stock Market AI User Guide Entry — plain icon only (no box styling) */}
               <TouchableOpacity
                 style={[styles.menuCard, styles.guideCardMargin, { borderColor: theme.cardBorder }]}
@@ -596,6 +627,13 @@ const SideDrawer = forwardRef(function SideDrawer(
         disableBackHandler={activeModal !== 'guide'}
         layerIndex={stackLayerOf('guide')}
         activationKey={tabTicks.guide}
+      />
+      <MorningBriefModal
+        visible={modalStack.includes('brief')}
+        onClose={popTopModal}
+        disableBackHandler={activeModal !== 'brief'}
+        layerIndex={stackLayerOf('brief')}
+        activationKey={tabTicks.brief}
       />
       <PaperTradingModal
         visible={modalStack.includes('trade')}
