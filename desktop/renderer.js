@@ -37,6 +37,7 @@ let currentState = null;
 let driveCategory = 'all';
 let toastTimer = null;
 let lastQrKey = '';
+let lastDriveFileCount = -1;
 
 function formatSize(bytes) {
   const n = Number(bytes) || 0;
@@ -312,6 +313,15 @@ function render(state) {
   fileCount.textContent = String(stats.files || 0);
   totalSize.textContent = formatSize(stats.bytes || 0);
   lastBackup.textContent = stats.lastBackup ? formatDate(stats.lastBackup) : 'Never';
+
+  const countNow = Number(stats.files) || 0;
+  if (countNow !== lastDriveFileCount) {
+    lastDriveFileCount = countNow;
+    const drivePanel = document.getElementById('tab-drive');
+    if (drivePanel && drivePanel.classList.contains('active')) {
+      refreshDrive();
+    }
+  }
 }
 
 document.querySelectorAll('.tab').forEach((btn) => {

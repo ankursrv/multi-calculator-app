@@ -81,10 +81,17 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
           const live = await connectDesktop(saved, { timeoutMs: 4000 });
           await saveConnection(live);
           if (active) setInfo(live);
-        } catch {
+        } catch (err) {
           if (active) {
-            setInfo(saved);
-            setError(`${saved.hostName || 'PC'} is currently offline. Open PC Cloud Backup on your PC.`);
+            const msg = String(err?.message || '');
+            if (/disconnected|pair code|pair again/i.test(msg)) {
+              await clearConnection();
+              setInfo(null);
+              setError(msg);
+            } else {
+              setInfo(saved);
+              setError(`${saved.hostName || 'PC'} is currently offline. Open PC Cloud Backup on your PC.`);
+            }
           }
         } finally {
           if (active) setCheckingSaved(false);

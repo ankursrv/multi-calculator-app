@@ -44,6 +44,7 @@ import {
   FILE_CATEGORIES,
   supported,
   getPermissionInfo,
+  askPermission,
   selectMorePhotos,
   scanMediaLibrary,
   loadFolders,
@@ -240,6 +241,9 @@ export default function PhoneStorageScreen({ onBack }) {
   const [doneMap, setDoneMap] = useState({});
   const [gridWidth, setGridWidth] = useState(0);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [permDismissed, setPermDismissed] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   // PC Drive browser state
   const [driveFiles, setDriveFiles] = useState([]);
@@ -552,6 +556,19 @@ export default function PhoneStorageScreen({ onBack }) {
     Linking.openSettings().catch(() => setError('Settings did not open. Open phone settings and allow Photos access.'));
   };
 
+  const onGrantPhotos = async () => {
+    setBusy(true);
+    const res = await askPermission();
+    setBusy(false);
+    if (mountedRef.current) setPermission(res);
+    if (res.granted) {
+      setLoading(true);
+      await scan();
+    } else if (res.canAskAgain === false && res.status !== 'expo-go') {
+      onOpenSettings();
+    }
+  };
+
   const onSelectMore = async () => {
     setBusy(true);
     const res = await selectMorePhotos();
@@ -624,10 +641,13 @@ export default function PhoneStorageScreen({ onBack }) {
   };
 
   const onRefresh = async () => {
-    setBusy(true);
-    await Promise.all([scan(), checkPc(), refreshSyncState()]);
-    if (activeTab === 'drive') await loadDriveFiles();
-    setBusy(false);
+    setRefreshing(true);
+    try {
+      await Promise.all([scan(), checkPc(), refreshSyncState()]);
+      if (activeTab === 'drive') await loadDriveFiles();
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
   };
 
   const removeItem = useCallback(
@@ -698,7 +718,14 @@ export default function PhoneStorageScreen({ onBack }) {
   if (!supported()) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title="PC Cloud Storage" subtitle="Phone ki files" icon="folder-multiple" theme="blue" onBack={onBack} />
+        <ScreenHeader
+          title="PC Cloud Storage"
+          subtitle="Phone ki files"
+          icon="folder-multiple"
+          theme="blue"
+          showDrawer={false}
+          onBack={onBack}
+        />
         <View style={styles.centerBox}>
           <MaterialCommunityIcons name="cellphone-off" size={42} color="#475569" />
           <Text style={styles.centerTitle}>Sirf phone par</Text>
@@ -717,8 +744,8 @@ export default function PhoneStorageScreen({ onBack }) {
         subtitle={savedConn ? `${syncedCount}/${allItems.length} synced to PC` : 'Photos · Videos · Docs · PDF'}
         icon="folder-multiple"
         theme="blue"
+        showDrawer={false}
         onBack={onBack}
-        onReset={onRefresh}
       />
 
       {/* PC Connection & Backup Bar */}
@@ -819,15 +846,15 @@ export default function PhoneStorageScreen({ onBack }) {
 
       {activeTab === 'phone' ? (
         <>
-          {permission && (limited || expoGo) ? (
+          {!permDismissed && permission && (limited || expoGo) ? (
             <View style={styles.permissionBox}>
-              <MaterialCommunityIcons name="information-outline" size={24} color="#7DD3FC" />
+              <MaterialCommunityIcons name="information-outline" size={22} color="#7DD3FC" />
               <View style={styles.permissionBody}>
-                <Text style={styles.permissionTitle}>{limited ? 'Limited access' : 'Add your files'}</Text>
+                <Text style={styles.permissionTitle}>{limited ? 'Limited photo access' : 'Expo Go mode'}</Text>
                 <Text style={styles.permissionText}>
                   {limited
-                    ? 'Only selected photos are visible. Select more photos, or add a folder.'
-                    : 'Expo Go cannot list the full gallery. Pick photos, or add a folder.'}
+                    ? 'Only selected photos are visible. Tap below to select more.'
+                    : 'Use Add Folder / Files below to pick photos, PDFs or folders.'}
                 </Text>
                 <View style={styles.permissionActions}>
                   <TouchableOpacity
@@ -836,31 +863,38 @@ export default function PhoneStorageScreen({ onBack }) {
                     activeOpacity={0.85}
                     disabled={busy}
                   >
-                    <Text style={styles.grantBtnText}>{limited ? 'Select photos' : 'Pick photos'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.ghostBtn} onPress={onAddFolder} activeOpacity={0.85} disabled={busy}>
-                    <Text style={styles.ghostBtnText}>Add folder</Text>
+                    <Text style={styles.grantBtnText}>{limited ? 'Select more photos' : 'Pick photos'}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
+              <TouchableOpacity onPress={() => setPermDismissed(true)} hitSlop={HIT_SLOP} activeOpacity={0.7}>
+                <Ionicons name="close" size={16} color="#94A3B8" />
+              </TouchableOpacity>
             </View>
-          ) : permission && !permission.granted ? (
+          ) : !permDismissed && permission && !permission.granted ? (
             <View style={styles.permissionBox}>
-              <MaterialCommunityIcons name="shield-key-outline" size={24} color="#7DD3FC" />
+              <MaterialCommunityIcons name="shield-key-outline" size={22} color="#7DD3FC" />
               <View style={styles.permissionBody}>
-                <Text style={styles.permissionTitle}>Photo access is off</Text>
+                <Text style={styles.permissionTitle}>Allow Photos access</Text>
                 <Text style={styles.permissionText}>
-                  Allow Photos access to see screenshots, WhatsApp and Instagram files.
+                  Allow Photos &amp; Videos to auto-sync your gallery, screenshots and WhatsApp media.
                 </Text>
                 <View style={styles.permissionActions}>
-                  <TouchableOpacity style={styles.ghostBtn} onPress={onOpenSettings} activeOpacity={0.85} disabled={busy}>
-                    <Text style={styles.ghostBtnText}>Open settings</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.ghostBtn} onPress={onPickDocuments} activeOpacity={0.85} disabled={busy}>
-                    <Text style={styles.ghostBtnText}>Pick files</Text>
+                  <TouchableOpacity
+                    style={styles.grantBtn}
+                    onPress={permission.canAskAgain ? onGrantPhotos : onOpenSettings}
+                    activeOpacity={0.85}
+                    disabled={busy}
+                  >
+                    <Text style={styles.grantBtnText}>
+                      {permission.canAskAgain ? 'Allow Access' : 'Open Settings'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>
+              <TouchableOpacity onPress={() => setPermDismissed(true)} hitSlop={HIT_SLOP} activeOpacity={0.7}>
+                <Ionicons name="close" size={16} color="#94A3B8" />
+              </TouchableOpacity>
             </View>
           ) : null}
 
@@ -876,16 +910,16 @@ export default function PhoneStorageScreen({ onBack }) {
 
           <View style={styles.foldersBox}>
             <View style={styles.foldersHead}>
-              <Text style={styles.sectionTitle}>Folders</Text>
+              <Text style={styles.sectionTitle}>Folders &amp; Files</Text>
               <TouchableOpacity
-                onPress={onAddFolder}
+                onPress={() => setAddMenuOpen(true)}
                 style={styles.addFolderBtn}
                 activeOpacity={0.8}
                 hitSlop={HIT_SLOP}
                 disabled={busy}
               >
                 <Ionicons name="add" size={15} color="#7DD3FC" />
-                <Text style={styles.addFolderText}>Add folder</Text>
+                <Text style={styles.addFolderText}>Add Folder / Files</Text>
               </TouchableOpacity>
             </View>
 
@@ -996,6 +1030,8 @@ export default function PhoneStorageScreen({ onBack }) {
               initialNumToRender={24}
               windowSize={7}
               removeClippedSubviews={Platform.OS === 'android'}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
               ListEmptyComponent={
                 <View style={styles.centerBox}>
                   <MaterialCommunityIcons name="folder-open-outline" size={40} color="#475569" />
@@ -1094,6 +1130,8 @@ export default function PhoneStorageScreen({ onBack }) {
               contentContainerStyle={styles.grid}
               columnWrapperStyle={styles.gridRow}
               onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
               ListEmptyComponent={
                 <View style={styles.centerBox}>
                   <MaterialCommunityIcons name="cloud-outline" size={40} color="#475569" />
@@ -1259,6 +1297,73 @@ export default function PhoneStorageScreen({ onBack }) {
           refreshSyncState();
         }}
       />
+
+      {/* Add Folder / Files picker modal */}
+      <Modal visible={addMenuOpen} transparent animationType="fade" onRequestClose={() => setAddMenuOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.addMenuCard}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle}>Add Folder / Files</Text>
+              <TouchableOpacity onPress={() => setAddMenuOpen(false)} hitSlop={HIT_SLOP} activeOpacity={0.8}>
+                <Ionicons name="close" size={20} color="#E2E8F0" />
+              </TouchableOpacity>
+            </View>
+
+            {Platform.OS === 'android' ? (
+              <TouchableOpacity
+                style={styles.addMenuItem}
+                activeOpacity={0.85}
+                onPress={() => {
+                  setAddMenuOpen(false);
+                  onAddFolder();
+                }}
+              >
+                <View style={styles.addMenuIcon}>
+                  <MaterialCommunityIcons name="folder-plus-outline" size={20} color="#38BDF8" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.addMenuTitle}>Add Folder (Auto-Sync)</Text>
+                  <Text style={styles.addMenuDesc}>Download, Documents, WhatsApp ya DCIM folder add karein</Text>
+                </View>
+              </TouchableOpacity>
+            ) : null}
+
+            <TouchableOpacity
+              style={styles.addMenuItem}
+              activeOpacity={0.85}
+              onPress={() => {
+                setAddMenuOpen(false);
+                onPickDocuments();
+              }}
+            >
+              <View style={styles.addMenuIcon}>
+                <MaterialCommunityIcons name="file-plus-outline" size={20} color="#38BDF8" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.addMenuTitle}>Pick Files</Text>
+                <Text style={styles.addMenuDesc}>PDF, Word, Excel, ZIP, APK ya koi bhi file select karein</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.addMenuItem}
+              activeOpacity={0.85}
+              onPress={() => {
+                setAddMenuOpen(false);
+                onPickGallery();
+              }}
+            >
+              <View style={styles.addMenuIcon}>
+                <Ionicons name="images-outline" size={20} color="#38BDF8" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.addMenuTitle}>Pick Photos / Videos</Text>
+                <Text style={styles.addMenuDesc}>Phone gallery se specific photos ya videos select karein</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1543,4 +1648,32 @@ const styles = StyleSheet.create({
   previewTextBox: { width: '100%', height: 360, borderRadius: 12, backgroundColor: '#020617', padding: 12 },
   previewTextScroll: { flex: 1 },
   previewText: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
+  addMenuCard: {
+    backgroundColor: '#0F172A',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.3)',
+    gap: 10,
+  },
+  addMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 13,
+    backgroundColor: 'rgba(2, 6, 23, 0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.16)',
+  },
+  addMenuIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addMenuTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
+  addMenuDesc: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
 });

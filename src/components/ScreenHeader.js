@@ -67,12 +67,13 @@ export default function ScreenHeader({
   onAlerts,
   alertBadgeCount = 0,
   theme = 'amber',
+  showDrawer = true,
 }) {
   const t = THEMES[theme] || THEMES.amber;
   const drawer = useDrawer();
   const { t: translate } = useLanguage();
-  // Drawer available? Then the leading icon is the hamburger, else classic back arrow.
-  const canOpenDrawer = !!(drawer && typeof drawer.openDrawer === 'function');
+  // Drawer available & enabled? Then the leading icon is the hamburger, else classic back arrow.
+  const canOpenDrawer = showDrawer && !!(drawer && typeof drawer.openDrawer === 'function');
 
   return (
     <View style={styles.wrapper}>
