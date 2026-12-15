@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, Tray, Menu } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
 const { createBackupServer } = require('./server');
@@ -9,6 +10,8 @@ let config = null;
 let tray = null;
 let isQuitting = false;
 let trayHintShown = false;
+let updateTimer = null;
+let updatePromptShown = false;
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -102,6 +105,51 @@ function createTray() {
   tray.on('double-click', showMainWindow);
 }
 
+function promptToInstallUpdate() {
+  if (updatePromptShown) return;
+  updatePromptShown = true;
+  showMainWindow();
+  const options = {
+    type: 'info',
+    title: 'PC Claude Backup update',
+    message: 'A new version is ready to install.',
+    detail: 'Restart PC Claude Backup now to install the update. If you choose Later, it installs when you quit the app.',
+    buttons: ['Restart and install', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+  };
+  const target = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  const shown = target ? dialog.showMessageBox(target, options) : dialog.showMessageBox(options);
+  shown
+    .then((res) => {
+      if (res && res.response === 0) {
+        isQuitting = true;
+        autoUpdater.quitAndInstall();
+      }
+    })
+    .catch(() => {});
+}
+
+function setupAutoUpdater() {
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('error', (err) => {
+    console.error('Auto update error:', err?.message || err);
+  });
+  autoUpdater.on('update-downloaded', () => {
+    promptToInstallUpdate();
+  });
+
+  const check = () => {
+    autoUpdater.checkForUpdates().catch((err) => {
+      console.error('Update check failed:', err?.message || err);
+    });
+  };
+  updateTimer = setInterval(check, 6 * 60 * 60 * 1000);
+  setTimeout(check, 5000);
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 900,
@@ -188,6 +236,7 @@ if (!gotLock) {
     }
     createTray();
     createWindow();
+    setupAutoUpdater();
 
     app.on('activate', () => {
       showMainWindow();
@@ -200,6 +249,10 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (updateTimer) {
+      clearInterval(updateTimer);
+      updateTimer = null;
+    }
     if (backupServer) backupServer.stop().catch(() => {});
   });
 }

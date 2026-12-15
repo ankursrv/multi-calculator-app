@@ -120,6 +120,10 @@ Closing the desktop window does not stop the backup server. The app stays in
 the PC tray, and the phone backup continues. Open the tray icon to show the
 window again. Use **Quit PC Claude Backup** in the tray menu to stop the server.
 
+The installed app checks for updates automatically. When a new release is ready,
+it asks to restart and install. One-time manual install of the first build with
+the updater is needed; later releases update from the app.
+
 ### Test the desktop server
 ```bash
 cd desktop

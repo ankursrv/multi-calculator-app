@@ -41,4 +41,4 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "PC Claude Backup ${TAG#desktop-}" --generate-notes
           fi
-          gh release upload "$TAG" dist/PC-Claude-Backup-Setup-*.exe dist/PC-Claude-Backup-Setup-*.exe.blockmap --clobber
+          gh release upload "$TAG" dist/PC-Claude-Backup-Setup-*.exe dist/PC-Claude-Backup-Setup-*.exe.blockmap dist/latest.yml --clobber
