@@ -13,16 +13,33 @@ import {
   Alert,
   Linking,
   AppState,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import ScreenHeader from '../components/ScreenHeader';
 import PcBackupModal from '../components/PcBackupModal';
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
-import { connectDesktop, loadConnection, saveConnection } from '../lib/pcBackup';
+import {
+  authHeaders,
+  connectDesktop,
+  deletePcFile,
+  downloadPcFileToCache,
+  fetchPcFiles,
+  getDeviceName,
+  isItemBackedUp,
+  itemSignature,
+  loadConnection,
+  loadDoneMap,
+  pcDownloadUrl,
+  saveConnection,
+  saveDoneMap,
+  uploadItem,
+} from '../lib/pcBackup';
 import {
   FILE_CATEGORIES,
   supported,
@@ -48,15 +65,8 @@ import {
   formatDate,
 } from '../lib/phoneFiles';
 
-// "PC Claude Storage" - phone ki saari files ek jagah, category ke hisab se.
-// Photos / videos / audio media library se aate hain. Documents / PDF / text
-// user ke chune hue folders se aate hain (Android SAF), kyunki OS kisi app ko
-// poora phone khud scan karne nahi deta.
-
 const NUM_COLUMNS = 3;
 
-// PDF pages are drawn with PDF.js inside a WebView. The file data is passed as
-// base64 so it works for both cache files and Android SAF files.
 function buildPdfHtml(base64) {
   return `<!DOCTYPE html>
 <html>
@@ -77,7 +87,7 @@ function buildPdfHtml(base64) {
 (function () {
   var msg = document.getElementById('msg');
   if (!window.pdfjsLib) {
-    msg.textContent = 'PDF viewer could not load. Check the internet connection.';
+    msg.textContent = 'Offline PDF preview unavailable. Use Open / Share below.';
     return;
   }
   try {
@@ -148,8 +158,20 @@ function colorForCategory(category) {
   return '#94A3B8';
 }
 
-function Tile({ item, size, onPress, onLongPress }) {
+function isImageName(name) {
+  const ext = String(name || '').split('.').pop().toLowerCase();
+  return ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic'].includes(ext);
+}
+
+function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
   const visual = isVisual(item);
+  const canShowImg = visual && item.uri && (item.source !== 'pc' || isImageName(item.name));
+  const source = canShowImg
+    ? imageHeaders
+      ? { uri: item.uri, headers: imageHeaders }
+      : { uri: item.uri }
+    : null;
+
   return (
     <TouchableOpacity
       style={[styles.tile, { width: size, height: size }]}
@@ -160,8 +182,8 @@ function Tile({ item, size, onPress, onLongPress }) {
       accessibilityRole="button"
       accessibilityLabel={item.name}
     >
-      {visual && item.uri ? (
-        <Image source={{ uri: item.uri }} style={styles.tileImage} resizeMode="cover" />
+      {source ? (
+        <Image source={source} style={styles.tileImage} resizeMode="cover" />
       ) : (
         <View style={styles.tileIconWrap}>
           <MaterialCommunityIcons
@@ -181,11 +203,18 @@ function Tile({ item, size, onPress, onLongPress }) {
           {item.duration ? <Text style={styles.videoBadgeText}>{item.duration}</Text> : null}
         </View>
       ) : null}
+
+      {backedUp ? (
+        <View style={styles.syncedBadge}>
+          <Ionicons name="cloud-done" size={11} color="#06281E" />
+        </View>
+      ) : null}
     </TouchableOpacity>
   );
 }
 
 export default function PhoneStorageScreen({ onBack }) {
+  const [activeTab, setActiveTab] = useState('phone'); // 'phone' | 'drive'
   const [permission, setPermission] = useState(null);
   const [items, setItems] = useState([]);
   const [picked, setPicked] = useState([]);
@@ -204,9 +233,23 @@ export default function PhoneStorageScreen({ onBack }) {
   const [previewPdfBase64, setPreviewPdfBase64] = useState('');
   const [previewPdfLoading, setPreviewPdfLoading] = useState(false);
   const [previewPdfError, setPreviewPdfError] = useState('');
+  const [previewActionBusy, setPreviewActionBusy] = useState(false);
+
   const [pcStatus, setPcStatus] = useState({ state: 'checking', hostName: '', url: '' });
+  const [savedConn, setSavedConn] = useState(null);
+  const [doneMap, setDoneMap] = useState({});
   const [gridWidth, setGridWidth] = useState(0);
   const [backupOpen, setBackupOpen] = useState(false);
+
+  // PC Drive browser state
+  const [driveFiles, setDriveFiles] = useState([]);
+  const [driveTotal, setDriveTotal] = useState(0);
+  const [driveBytes, setDriveBytes] = useState(0);
+  const [driveQuery, setDriveQuery] = useState('');
+  const [driveCat, setDriveCat] = useState('all');
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveError, setDriveError] = useState('');
+
   const mountedRef = useRef(true);
   const previewTokenRef = useRef(0);
 
@@ -215,6 +258,13 @@ export default function PhoneStorageScreen({ onBack }) {
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  const refreshSyncState = useCallback(async () => {
+    const [conn, done] = await Promise.all([loadConnection(), loadDoneMap()]);
+    if (!mountedRef.current) return;
+    setSavedConn(conn);
+    setDoneMap(done || {});
   }, []);
 
   const scan = useCallback(async () => {
@@ -235,9 +285,7 @@ export default function PhoneStorageScreen({ onBack }) {
         mediaItems = mediaRes.items;
       } else if (mediaRes.reason === 'denied') {
         if (mountedRef.current) setError('Photo access is off. Open settings and allow Photos access.');
-      } else if (mediaRes.reason === 'expoGo') {
-        // The info card already explains this; no red error needed.
-      } else {
+      } else if (mediaRes.reason !== 'expoGo') {
         if (mountedRef.current) setError('Files could not be read. Try again.');
       }
     }
@@ -250,10 +298,14 @@ export default function PhoneStorageScreen({ onBack }) {
   const checkPc = useCallback(async () => {
     const saved = await loadConnection();
     if (!saved) {
-      if (mountedRef.current) setPcStatus({ state: 'none', hostName: '', url: '' });
+      if (mountedRef.current) {
+        setSavedConn(null);
+        setPcStatus({ state: 'none', hostName: '', url: '' });
+      }
       return;
     }
     if (mountedRef.current) {
+      setSavedConn(saved);
       setPcStatus((prev) =>
         prev.state === 'online' && prev.url === saved.url
           ? prev
@@ -261,9 +313,10 @@ export default function PhoneStorageScreen({ onBack }) {
       );
     }
     try {
-      const live = await connectDesktop(saved.url, saved.pairCode, { timeoutMs: 3500 });
+      const live = await connectDesktop(saved, { timeoutMs: 3500 });
       await saveConnection(live);
       if (mountedRef.current) {
+        setSavedConn(live);
         setPcStatus({
           state: 'online',
           hostName: live.hostName || saved.hostName || 'PC',
@@ -277,18 +330,51 @@ export default function PhoneStorageScreen({ onBack }) {
     }
   }, []);
 
+  const loadDriveFiles = useCallback(
+    async (connOverride, qVal = driveQuery, catVal = driveCat) => {
+      const conn = connOverride || savedConn;
+      if (!conn || !conn.url) {
+        setDriveFiles([]);
+        setDriveTotal(0);
+        setDriveBytes(0);
+        setDriveError('Connect your PC first to browse backed-up files.');
+        return;
+      }
+      setDriveLoading(true);
+      setDriveError('');
+      try {
+        const res = await fetchPcFiles(conn, { q: qVal, category: catVal, limit: 240 });
+        if (!mountedRef.current) return;
+        const mapped = (res.files || []).map((f) => ({
+          ...f,
+          key: `pc-${f.path}`,
+          source: 'pc',
+          uri: pcDownloadUrl(conn, f.path),
+          album: f.sub || f.device || 'PC',
+        }));
+        setDriveFiles(mapped);
+        setDriveTotal(res.total || mapped.length);
+        setDriveBytes(res.totalBytes || 0);
+      } catch (err) {
+        if (mountedRef.current) {
+          setDriveError(err?.message || 'Could not load PC Drive files.');
+        }
+      } finally {
+        if (mountedRef.current) setDriveLoading(false);
+      }
+    },
+    [savedConn, driveQuery, driveCat]
+  );
+
   useEffect(() => {
     if (!supported()) return undefined;
-    // Timer keeps the first scan off the effect body (avoids a cascading
-    // render right after mount).
     const timer = setTimeout(() => {
       scan();
+      refreshSyncState();
     }, 0);
     return () => clearTimeout(timer);
-  }, [scan]);
+  }, [scan, refreshSyncState]);
 
-  // Coming back from phone settings must refresh the permission state, else the
-  // screen keeps showing the old "access off" card.
   useEffect(() => {
     if (!supported()) return undefined;
     loadHidden().then((list) => {
@@ -301,13 +387,16 @@ export default function PhoneStorageScreen({ onBack }) {
       if (state === 'active') {
         scan();
         checkPc();
+        refreshSyncState();
       }
     });
     return () => {
       clearTimeout(pcTimer);
       sub.remove();
     };
-  }, [scan, checkPc]);
+  }, [scan, checkPc, refreshSyncState]);
+
+  // Drive files load when switching to the PC Drive tab or refreshing.
 
   const pdfHtml = useMemo(
     () => (previewPdfBase64 ? buildPdfHtml(previewPdfBase64) : ''),
@@ -322,6 +411,7 @@ export default function PhoneStorageScreen({ onBack }) {
     setPreviewPdfBase64('');
     setPreviewPdfError('');
     setPreviewPdfLoading(false);
+
     if (item && isPdfFile(item)) {
       setPreviewText('');
       setPreviewTextLoading(false);
@@ -330,16 +420,23 @@ export default function PhoneStorageScreen({ onBack }) {
       let tempUri = '';
       (async () => {
         try {
-          const readable = await getReadableUri(item);
-          tempUri = readable.temp ? readable.uri : '';
-          const base64 = await FileSystem.readAsStringAsync(readable.uri, {
+          let readUri = '';
+          if (item.source === 'pc') {
+            readUri = await downloadPcFileToCache(savedConn, item);
+            tempUri = readUri;
+          } else {
+            const readable = await getReadableUri(item);
+            tempUri = readable.temp ? readable.uri : '';
+            readUri = readable.uri;
+          }
+          const base64 = await FileSystem.readAsStringAsync(readUri, {
             encoding: FileSystem.EncodingType.Base64,
           });
           if (!base64) throw new Error('empty');
           if (mountedRef.current && previewTokenRef.current === token) setPreviewPdfBase64(base64);
         } catch {
           if (mountedRef.current && previewTokenRef.current === token) {
-            setPreviewPdfError('This PDF could not be read from the phone.');
+            setPreviewPdfError('This PDF could not be previewed.');
           }
         } finally {
           if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
@@ -350,10 +447,27 @@ export default function PhoneStorageScreen({ onBack }) {
       setPreviewTextLoading(true);
       setPreviewText('');
       setPreviewTextError('');
-      FileSystem.readAsStringAsync(item.uri, { encoding: FileSystem.EncodingType.UTF8 })
-        .then((content) => setPreviewText(content))
-        .catch(() => setPreviewTextError('File content could not be read.'))
-        .finally(() => setPreviewTextLoading(false));
+      (async () => {
+        let tempUri = '';
+        try {
+          let readUri = item.uri;
+          if (item.source === 'pc') {
+            readUri = await downloadPcFileToCache(savedConn, item);
+            tempUri = readUri;
+          }
+          const content = await FileSystem.readAsStringAsync(readUri, {
+            encoding: FileSystem.EncodingType.UTF8,
+          });
+          if (mountedRef.current && previewTokenRef.current === token) setPreviewText(content);
+        } catch {
+          if (mountedRef.current && previewTokenRef.current === token) {
+            setPreviewTextError('File content could not be read.');
+          }
+        } finally {
+          if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+          if (mountedRef.current && previewTokenRef.current === token) setPreviewTextLoading(false);
+        }
+      })();
     } else {
       setPreviewText('');
       setPreviewTextLoading(false);
@@ -371,6 +485,69 @@ export default function PhoneStorageScreen({ onBack }) {
     setPreviewPdfError('');
   }, []);
 
+  const onSharePreview = async (item) => {
+    if (!item || previewActionBusy) return;
+    setPreviewActionBusy(true);
+    let tempUri = '';
+    try {
+      let shareUri = '';
+      if (item.source === 'pc') {
+        shareUri = await downloadPcFileToCache(savedConn, item);
+        tempUri = shareUri;
+      } else {
+        const readable = await getReadableUri(item);
+        shareUri = readable.uri;
+        tempUri = readable.temp ? readable.uri : '';
+      }
+      await Sharing.shareAsync(shareUri);
+    } catch (err) {
+      Alert.alert('Could not open file', err?.message || 'Try again.');
+    } finally {
+      if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+      if (mountedRef.current) setPreviewActionBusy(false);
+    }
+  };
+
+  const onBackupSingle = async (item) => {
+    if (!item || previewActionBusy) return;
+    if (!savedConn || pcStatus.state !== 'online') {
+      setBackupOpen(true);
+      return;
+    }
+    setPreviewActionBusy(true);
+    try {
+      const res = await uploadItem(savedConn, savedConn.pairCode, item, getDeviceName());
+      const nextDone = { ...doneMap, [itemSignature(item, savedConn)]: Date.now() };
+      await saveDoneMap(nextDone);
+      if (mountedRef.current) setDoneMap(nextDone);
+      Alert.alert('Backed up', res?.skipped ? 'Already saved on PC.' : 'Saved to your PC.');
+    } catch (err) {
+      Alert.alert('Backup failed', err?.message || 'Could not upload to PC.');
+    } finally {
+      if (mountedRef.current) setPreviewActionBusy(false);
+    }
+  };
+
+  const onDeletePcPreview = (item) => {
+    if (!item || item.source !== 'pc') return;
+    Alert.alert('Move to PC Trash?', `${item.name}\nFile will move to .Trash inside your PC backup folder.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deletePcFile(savedConn, item.path);
+            closePreview();
+            loadDriveFiles();
+          } catch (err) {
+            Alert.alert('Failed', err?.message || 'Could not remove file from PC.');
+          }
+        },
+      },
+    ]);
+  };
+
   const onOpenSettings = () => {
     Linking.openSettings().catch(() => setError('Settings did not open. Open phone settings and allow Photos access.'));
   };
@@ -383,7 +560,6 @@ export default function PhoneStorageScreen({ onBack }) {
       setLoading(true);
       await scan();
     } else {
-      // Old phones (Android 13 and below) have no such sheet: use the picker.
       onPickGallery();
     }
   };
@@ -449,22 +625,30 @@ export default function PhoneStorageScreen({ onBack }) {
 
   const onRefresh = async () => {
     setBusy(true);
-    await scan();
+    await Promise.all([scan(), checkPc(), refreshSyncState()]);
+    if (activeTab === 'drive') await loadDriveFiles();
     setBusy(false);
   };
 
-  const removeItem = useCallback(async (item) => {
-    if (!item) return;
-    if (item.source === 'picked') {
-      setPicked((prev) => prev.filter((i) => i.key !== item.key));
-    } else {
-      setHidden((prev) => (prev.includes(item.key) ? prev : [item.key, ...prev]));
-      await hideItem(item.key);
-    }
-    closePreview();
-  }, [closePreview]);
+  const removeItem = useCallback(
+    async (item) => {
+      if (!item) return;
+      if (item.source === 'picked') {
+        setPicked((prev) => prev.filter((i) => i.key !== item.key));
+      } else {
+        setHidden((prev) => (prev.includes(item.key) ? prev : [item.key, ...prev]));
+        await hideItem(item.key);
+      }
+      closePreview();
+    },
+    [closePreview]
+  );
 
   const askRemoveItem = (item) => {
+    if (item?.source === 'pc') {
+      onDeletePcPreview(item);
+      return;
+    }
     Alert.alert('Remove file?', `${item.name}\nThe file stays on your phone. It only leaves this list.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => removeItem(item) },
@@ -476,22 +660,28 @@ export default function PhoneStorageScreen({ onBack }) {
     if (mountedRef.current) setHidden(next);
   };
 
-  const onItemPress = (item) => {
-    // All files open in the preview popup.
-    openPreviewModal(item);
-  };
-
   const allItems = useMemo(() => {
     const hideSet = new Set(hidden);
     return [...picked, ...items].filter((item) => !hideSet.has(item.key));
   }, [picked, items, hidden]);
 
+  const pendingCount = useMemo(() => {
+    if (!savedConn) return allItems.length;
+    return allItems.filter((item) => !isItemBackedUp(item, savedConn, doneMap)).length;
+  }, [allItems, savedConn, doneMap]);
+
+  const syncedCount = allItems.length - pendingCount;
+
   const counts = useMemo(() => countByCategory(allItems), [allItems]);
   const visible = useMemo(() => {
-    let list = filterByCategory(allItems, category);
+    let list =
+      category === 'pending'
+        ? allItems.filter((item) => !savedConn || !isItemBackedUp(item, savedConn, doneMap))
+        : filterByCategory(allItems, category);
     if (folderFilter) list = list.filter((item) => item.folderUri === folderFilter);
     return list;
-  }, [allItems, category, folderFilter]);
+  }, [allItems, category, folderFilter, savedConn, doneMap]);
+
   const folderCounts = useMemo(() => {
     const map = {};
     allItems.forEach((item) => {
@@ -500,6 +690,7 @@ export default function PhoneStorageScreen({ onBack }) {
     return map;
   }, [allItems]);
 
+  const driveHeaders = useMemo(() => (savedConn ? authHeaders(savedConn) : null), [savedConn]);
   const tileSize = gridWidth > 0 ? (gridWidth - 8 * 2 - 8 * (NUM_COLUMNS - 1)) / NUM_COLUMNS : 0;
   const limited = !!(permission && permission.granted && permission.limited);
   const expoGo = !!(permission && permission.status === 'expo-go');
@@ -523,13 +714,14 @@ export default function PhoneStorageScreen({ onBack }) {
     <View style={styles.container}>
       <ScreenHeader
         title="PC Claude Storage"
-        subtitle="Photos · Videos · Docs · PDF · Text"
+        subtitle={savedConn ? `${syncedCount}/${allItems.length} synced to PC` : 'Photos · Videos · Docs · PDF'}
         icon="folder-multiple"
         theme="blue"
         onBack={onBack}
         onReset={onRefresh}
       />
 
+      {/* PC Connection & Backup Bar */}
       <View
         style={[
           styles.backupBar,
@@ -576,12 +768,14 @@ export default function PhoneStorageScreen({ onBack }) {
           </View>
           <Text style={styles.backupBarHint} numberOfLines={1}>
             {pcStatus.state === 'online'
-              ? `Ready to save files · ${pcStatus.url}`
+              ? pendingCount === 0
+                ? 'All files backed up · Tap to manage'
+                : `${pendingCount} files waiting · ${pcStatus.url}`
               : pcStatus.state === 'offline'
                 ? 'Open PC Claude Backup on your PC.'
                 : pcStatus.state === 'checking'
                   ? 'Looking for your saved PC...'
-                  : 'Save phone files to your PC over Wi-Fi.'}
+                  : 'Scan QR or enter PC address to start.'}
           </Text>
         </View>
         <TouchableOpacity
@@ -596,201 +790,332 @@ export default function PhoneStorageScreen({ onBack }) {
         </TouchableOpacity>
       </View>
 
-      {permission && (limited || expoGo) ? (
-        <View style={styles.permissionBox}>
-          <MaterialCommunityIcons name="information-outline" size={24} color="#7DD3FC" />
-          <View style={styles.permissionBody}>
-            <Text style={styles.permissionTitle}>{limited ? 'Limited access' : 'Add your files'}</Text>
-            <Text style={styles.permissionText}>
-              {limited
-                ? 'Only selected photos are visible. Select more photos, or add a folder.'
-                : 'Expo Go cannot list the full gallery. Pick photos, or add a folder.'}
-            </Text>
-            <View style={styles.permissionActions}>
+      {/* Top Switch: Phone Files vs PC Drive */}
+      <View style={styles.modeSwitch}>
+        <TouchableOpacity
+          style={[styles.modeBtn, activeTab === 'phone' && styles.modeBtnActive]}
+          onPress={() => setActiveTab('phone')}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="phone-portrait-outline" size={14} color={activeTab === 'phone' ? '#0B1220' : '#94A3B8'} />
+          <Text style={[styles.modeText, activeTab === 'phone' && styles.modeTextActive]}>
+            Phone Files ({allItems.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.modeBtn, activeTab === 'drive' && styles.modeBtnActive]}
+          onPress={() => {
+            setActiveTab('drive');
+            loadDriveFiles();
+          }}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="desktop-outline" size={14} color={activeTab === 'drive' ? '#0B1220' : '#94A3B8'} />
+          <Text style={[styles.modeText, activeTab === 'drive' && styles.modeTextActive]}>
+            PC Drive {driveTotal > 0 ? `(${driveTotal})` : ''}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {activeTab === 'phone' ? (
+        <>
+          {permission && (limited || expoGo) ? (
+            <View style={styles.permissionBox}>
+              <MaterialCommunityIcons name="information-outline" size={24} color="#7DD3FC" />
+              <View style={styles.permissionBody}>
+                <Text style={styles.permissionTitle}>{limited ? 'Limited access' : 'Add your files'}</Text>
+                <Text style={styles.permissionText}>
+                  {limited
+                    ? 'Only selected photos are visible. Select more photos, or add a folder.'
+                    : 'Expo Go cannot list the full gallery. Pick photos, or add a folder.'}
+                </Text>
+                <View style={styles.permissionActions}>
+                  <TouchableOpacity
+                    style={styles.grantBtn}
+                    onPress={limited ? onSelectMore : onPickGallery}
+                    activeOpacity={0.85}
+                    disabled={busy}
+                  >
+                    <Text style={styles.grantBtnText}>{limited ? 'Select photos' : 'Pick photos'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.ghostBtn} onPress={onAddFolder} activeOpacity={0.85} disabled={busy}>
+                    <Text style={styles.ghostBtnText}>Add folder</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          ) : permission && !permission.granted ? (
+            <View style={styles.permissionBox}>
+              <MaterialCommunityIcons name="shield-key-outline" size={24} color="#7DD3FC" />
+              <View style={styles.permissionBody}>
+                <Text style={styles.permissionTitle}>Photo access is off</Text>
+                <Text style={styles.permissionText}>
+                  Allow Photos access to see screenshots, WhatsApp and Instagram files.
+                </Text>
+                <View style={styles.permissionActions}>
+                  <TouchableOpacity style={styles.ghostBtn} onPress={onOpenSettings} activeOpacity={0.85} disabled={busy}>
+                    <Text style={styles.ghostBtnText}>Open settings</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.ghostBtn} onPress={onPickDocuments} activeOpacity={0.85} disabled={busy}>
+                    <Text style={styles.ghostBtnText}>Pick files</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {error ? (
+            <View style={styles.errorBox}>
+              <Ionicons name="alert-circle-outline" size={16} color="#FCA5A5" />
+              <Text style={styles.errorText}>{error}</Text>
+              <TouchableOpacity onPress={() => setError('')} hitSlop={HIT_SLOP} activeOpacity={0.8}>
+                <Ionicons name="close" size={15} color="#FCA5A5" />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <View style={styles.foldersBox}>
+            <View style={styles.foldersHead}>
+              <Text style={styles.sectionTitle}>Folders</Text>
               <TouchableOpacity
-                style={styles.grantBtn}
-                onPress={limited ? onSelectMore : onPickGallery}
-                activeOpacity={0.85}
+                onPress={onAddFolder}
+                style={styles.addFolderBtn}
+                activeOpacity={0.8}
+                hitSlop={HIT_SLOP}
                 disabled={busy}
               >
-                <Text style={styles.grantBtnText}>{limited ? 'Select photos' : 'Pick photos'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.ghostBtn} onPress={onAddFolder} activeOpacity={0.85} disabled={busy}>
-                <Text style={styles.ghostBtnText}>Add folder</Text>
+                <Ionicons name="add" size={15} color="#7DD3FC" />
+                <Text style={styles.addFolderText}>Add folder</Text>
               </TouchableOpacity>
             </View>
-          </View>
-        </View>
-      ) : permission && !permission.granted ? (
-        <View style={styles.permissionBox}>
-          <MaterialCommunityIcons name="shield-key-outline" size={24} color="#7DD3FC" />
-          <View style={styles.permissionBody}>
-            <Text style={styles.permissionTitle}>Photo access is off</Text>
-            <Text style={styles.permissionText}>
-              Allow Photos access to see screenshots, WhatsApp and Instagram files.
-            </Text>
-            <View style={styles.permissionActions}>
-              <TouchableOpacity style={styles.ghostBtn} onPress={onOpenSettings} activeOpacity={0.85} disabled={busy}>
-                <Text style={styles.ghostBtnText}>Open settings</Text>
+
+            {folders.length === 0 ? (
+              <Text style={styles.folderHint}>
+                Add Download, Documents or WhatsApp folders to see PDF, doc and text files.
+              </Text>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScroll}
+                contentContainerStyle={styles.folderChips}
+              >
+                {folders.map((f) => {
+                  const n = folderCounts[f.uri] || 0;
+                  const active = folderFilter === f.uri;
+                  return (
+                    <TouchableOpacity
+                      key={f.uri}
+                      style={[styles.folderChip, active && styles.folderChipActive]}
+                      onPress={() => setFolderFilter((prev) => (prev === f.uri ? null : f.uri))}
+                      activeOpacity={0.85}
+                    >
+                      <MaterialCommunityIcons name="folder" size={13} color={active ? '#0B1220' : '#7DD3FC'} />
+                      <Text style={[styles.folderChipText, active && styles.folderChipTextActive]} numberOfLines={1}>
+                        {f.name}
+                      </Text>
+                      <Text style={[styles.folderChipCount, active && styles.folderChipCountActive]}>{n}</Text>
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          onRemoveFolder(f);
+                        }}
+                        hitSlop={HIT_SLOP}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="close" size={13} color={active ? '#0B1220' : '#94A3B8'} />
+                      </TouchableOpacity>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {staleFolders.length > 0 ? (
+              <Text style={styles.staleText}>Some folders lost access. Add them again.</Text>
+            ) : null}
+            {hidden.length > 0 ? (
+              <TouchableOpacity onPress={onRestore} activeOpacity={0.8} style={styles.restoreRow} hitSlop={HIT_SLOP}>
+                <Ionicons name="refresh" size={12} color="#7DD3FC" />
+                <Text style={styles.restoreText}>{hidden.length} removed · Restore</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.ghostBtn} onPress={onPickDocuments} activeOpacity={0.85} disabled={busy}>
-                <Text style={styles.ghostBtnText}>Pick files</Text>
-              </TouchableOpacity>
-            </View>
+            ) : null}
           </View>
-        </View>
-      ) : null}
 
-      {error ? (
-        <View style={styles.errorBox}>
-          <Ionicons name="alert-circle-outline" size={16} color="#FCA5A5" />
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity onPress={() => setError('')} hitSlop={HIT_SLOP} activeOpacity={0.8}>
-            <Ionicons name="close" size={15} color="#FCA5A5" />
-          </TouchableOpacity>
-        </View>
-      ) : null}
-
-      {/* Folders row (documents / pdf / text) */}
-      <View style={styles.foldersBox}>
-        <View style={styles.foldersHead}>
-          <Text style={styles.sectionTitle}>Folders</Text>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            <TouchableOpacity
-              onPress={onAddFolder}
-              style={styles.addFolderBtn}
-              activeOpacity={0.8}
-              hitSlop={HIT_SLOP}
-              disabled={busy}
-            >
-              <Ionicons name="add" size={15} color="#7DD3FC" />
-              <Text style={styles.addFolderText}>Add folder</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {folders.length === 0 ? (
-          <Text style={styles.folderHint}>
-            Add Download, Documents or WhatsApp folders to see PDF, doc and text files.
-          </Text>
-        ) : (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.chipScroll}
-            contentContainerStyle={styles.folderChips}
+            contentContainerStyle={styles.catRow}
           >
-            {folders.map((f) => {
-              const n = folderCounts[f.uri] || 0;
-              const active = folderFilter === f.uri;
+            {savedConn && pendingCount > 0 ? (
+              <TouchableOpacity
+                style={[styles.catChip, category === 'pending' && styles.catChipActive]}
+                onPress={() => setCategory(category === 'pending' ? 'all' : 'pending')}
+                activeOpacity={0.85}
+              >
+                <Text style={[styles.catChipText, category === 'pending' && styles.catChipTextActive]}>
+                  Not Backed Up
+                </Text>
+                <Text style={[styles.catChipCount, category === 'pending' && styles.catChipCountActive]}>
+                  {pendingCount}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {FILE_CATEGORIES.map((cat) => {
+              const active = cat.id === category;
+              const n = counts[cat.id] || 0;
+              if (cat.id !== 'all' && n === 0) return null;
               return (
                 <TouchableOpacity
-                  key={f.uri}
-                  style={[styles.folderChip, active && styles.folderChipActive]}
-                  onPress={() => setFolderFilter((prev) => (prev === f.uri ? null : f.uri))}
+                  key={cat.id}
+                  style={[styles.catChip, active && styles.catChipActive]}
+                  onPress={() => setCategory(cat.id)}
                   activeOpacity={0.85}
                 >
-                  <MaterialCommunityIcons name="folder" size={13} color={active ? '#0B1220' : '#7DD3FC'} />
-                  <Text style={[styles.folderChipText, active && styles.folderChipTextActive]} numberOfLines={1}>
-                    {f.name}
-                  </Text>
-                  <Text style={[styles.folderChipCount, active && styles.folderChipCountActive]}>{n}</Text>
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e?.stopPropagation?.();
-                      onRemoveFolder(f);
-                    }}
-                    hitSlop={HIT_SLOP}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${f.name}`}
-                  >
-                    <Ionicons name="close" size={13} color={active ? '#0B1220' : '#94A3B8'} />
-                  </TouchableOpacity>
+                  <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{cat.label}</Text>
+                  <Text style={[styles.catChipCount, active && styles.catChipCountActive]}>{n}</Text>
                 </TouchableOpacity>
               );
             })}
           </ScrollView>
-        )}
 
-        {staleFolders.length > 0 ? (
-          <Text style={styles.staleText}>Some folders lost access. Add them again.</Text>
-        ) : null}
-        {hidden.length > 0 ? (
-          <TouchableOpacity onPress={onRestore} activeOpacity={0.8} style={styles.restoreRow} hitSlop={HIT_SLOP}>
-            <Ionicons name="refresh" size={12} color="#7DD3FC" />
-            <Text style={styles.restoreText}>
-              {hidden.length} removed · Restore
-            </Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
-
-      {/* Category chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipScroll}
-        contentContainerStyle={styles.catRow}
-      >
-        {FILE_CATEGORIES.map((cat) => {
-          const active = cat.id === category;
-          const n = counts[cat.id] || 0;
-          if (cat.id !== 'all' && n === 0) return null;
-          return (
-            <TouchableOpacity
-              key={cat.id}
-              style={[styles.catChip, active && styles.catChipActive]}
-              onPress={() => setCategory(cat.id)}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{cat.label}</Text>
-              <Text style={[styles.catChipCount, active && styles.catChipCountActive]}>{n}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {loading ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color="#38BDF8" />
-          <Text style={styles.centerText}>Reading files...</Text>
-        </View>
-      ) : (
-        <FlatList
-          data={visible}
-          keyExtractor={(item) => item.key}
-          numColumns={NUM_COLUMNS}
-          contentContainerStyle={styles.grid}
-          columnWrapperStyle={styles.gridRow}
-          onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
-          initialNumToRender={24}
-          windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
-          ListEmptyComponent={
+          {loading ? (
             <View style={styles.centerBox}>
-              <MaterialCommunityIcons name="folder-open-outline" size={40} color="#475569" />
-              <Text style={styles.centerTitle}>No files here</Text>
-              <Text style={styles.centerText}>
-                {permission && (limited || expoGo)
-                  ? 'Pick photos or add a folder to see files.'
-                  : permission && !permission.granted
-                    ? 'Open settings, then the files will show here.'
-                    : 'Add a folder to see files from your phone.'}
-              </Text>
+              <ActivityIndicator color="#38BDF8" />
+              <Text style={styles.centerText}>Reading files...</Text>
             </View>
-          }
-          renderItem={({ item }) =>
-            tileSize > 0 ? (
-              <Tile
-                item={item}
-                size={tileSize}
-                onPress={() => onItemPress(item)}
-                onLongPress={() => askRemoveItem(item)}
-              />
-            ) : null
-          }
-        />
+          ) : (
+            <FlatList
+              data={visible}
+              keyExtractor={(item) => item.key}
+              numColumns={NUM_COLUMNS}
+              contentContainerStyle={styles.grid}
+              columnWrapperStyle={styles.gridRow}
+              onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
+              initialNumToRender={24}
+              windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
+              ListEmptyComponent={
+                <View style={styles.centerBox}>
+                  <MaterialCommunityIcons name="folder-open-outline" size={40} color="#475569" />
+                  <Text style={styles.centerTitle}>No files here</Text>
+                  <Text style={styles.centerText}>
+                    {category === 'pending'
+                      ? 'All visible files are already backed up to your PC.'
+                      : 'Add a folder or allow Photos permission to see files.'}
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }) =>
+                tileSize > 0 ? (
+                  <Tile
+                    item={item}
+                    size={tileSize}
+                    backedUp={savedConn ? isItemBackedUp(item, savedConn, doneMap) : false}
+                    onPress={() => openPreviewModal(item)}
+                    onLongPress={() => askRemoveItem(item)}
+                  />
+                ) : null
+              }
+            />
+          )}
+        </>
+      ) : (
+        /* PC DRIVE TWO-WAY BROWSER */
+        <View style={{ flex: 1 }}>
+          <View style={styles.driveSearchRow}>
+            <TextInput
+              style={styles.driveSearchInput}
+              value={driveQuery}
+              onChangeText={setDriveQuery}
+              onSubmitEditing={() => loadDriveFiles(savedConn, driveQuery, driveCat)}
+              placeholder="Search files stored on PC..."
+              placeholderTextColor="#64748B"
+              returnKeyType="search"
+            />
+            <TouchableOpacity
+              style={styles.driveSearchBtn}
+              onPress={() => loadDriveFiles(savedConn, driveQuery, driveCat)}
+            >
+              <Ionicons name="search" size={17} color="#0B1220" />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipScroll}
+            contentContainerStyle={styles.catRow}
+          >
+            {FILE_CATEGORIES.map((cat) => {
+              const active = cat.id === driveCat;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  style={[styles.catChip, active && styles.catChipActive]}
+                  onPress={() => {
+                    setDriveCat(cat.id);
+                    loadDriveFiles(savedConn, driveQuery, cat.id);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{cat.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {driveBytes > 0 ? (
+            <Text style={styles.driveMetaText}>
+              {driveTotal} files on PC · {prettySize(driveBytes)}
+            </Text>
+          ) : null}
+
+          {driveLoading ? (
+            <View style={styles.centerBox}>
+              <ActivityIndicator color="#38BDF8" />
+              <Text style={styles.centerText}>Loading PC Drive...</Text>
+            </View>
+          ) : driveError ? (
+            <View style={styles.centerBox}>
+              <Ionicons name="cloud-offline-outline" size={38} color="#64748B" />
+              <Text style={styles.centerTitle}>PC Drive unavailable</Text>
+              <Text style={styles.centerText}>{driveError}</Text>
+              <TouchableOpacity style={styles.grantBtn} onPress={() => setBackupOpen(true)}>
+                <Text style={styles.grantBtnText}>Connect PC</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={driveFiles}
+              keyExtractor={(item) => item.key}
+              numColumns={NUM_COLUMNS}
+              contentContainerStyle={styles.grid}
+              columnWrapperStyle={styles.gridRow}
+              onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
+              ListEmptyComponent={
+                <View style={styles.centerBox}>
+                  <MaterialCommunityIcons name="cloud-outline" size={40} color="#475569" />
+                  <Text style={styles.centerTitle}>No files on PC Drive</Text>
+                  <Text style={styles.centerText}>Back up files from Phone Files tab to browse them here.</Text>
+                </View>
+              }
+              renderItem={({ item }) =>
+                tileSize > 0 ? (
+                  <Tile
+                    item={item}
+                    size={tileSize}
+                    backedUp
+                    imageHeaders={driveHeaders}
+                    onPress={() => openPreviewModal(item)}
+                    onLongPress={() => onDeletePcPreview(item)}
+                  />
+                ) : null
+              }
+            />
+          )}
+        </View>
       )}
 
       {/* Preview / details modal */}
@@ -817,6 +1142,14 @@ export default function PhoneStorageScreen({ onBack }) {
                   <View style={styles.pdfCenter}>
                     <MaterialCommunityIcons name="file-pdf-box" size={44} color="#F87171" />
                     <Text style={styles.previewFileName}>{previewPdfError}</Text>
+                    <TouchableOpacity
+                      style={styles.openBtn}
+                      onPress={() => onSharePreview(preview)}
+                      disabled={previewActionBusy}
+                    >
+                      <Ionicons name="open-outline" size={16} color="#0B1220" />
+                      <Text style={styles.openBtnText}>Open in PDF App</Text>
+                    </TouchableOpacity>
                   </View>
                 ) : pdfHtml ? (
                   <WebView
@@ -830,8 +1163,16 @@ export default function PhoneStorageScreen({ onBack }) {
                   />
                 ) : null}
               </View>
-            ) : preview && isVisual(preview) && preview.uri ? (
-              <Image source={{ uri: preview.uri }} style={styles.previewImage} resizeMode="contain" />
+            ) : preview && isVisual(preview) && preview.uri && (preview.source !== 'pc' || isImageName(preview.name)) ? (
+              <Image
+                source={
+                  preview.source === 'pc' && driveHeaders
+                    ? { uri: preview.uri, headers: driveHeaders }
+                    : { uri: preview.uri }
+                }
+                style={styles.previewImage}
+                resizeMode="contain"
+              />
             ) : preview && isTextFile(preview) ? (
               <View style={styles.previewTextBox}>
                 {previewTextLoading ? (
@@ -865,12 +1206,43 @@ export default function PhoneStorageScreen({ onBack }) {
 
             <View style={styles.modalActions}>
               <TouchableOpacity
+                style={styles.shareBtn}
+                onPress={() => onSharePreview(preview)}
+                activeOpacity={0.85}
+                disabled={previewActionBusy}
+              >
+                {previewActionBusy ? (
+                  <ActivityIndicator size="small" color="#0B1220" />
+                ) : (
+                  <>
+                    <Ionicons name="share-outline" size={16} color="#0B1220" />
+                    <Text style={styles.shareBtnText}>{preview?.source === 'pc' ? 'Save / Share' : 'Share'}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              {preview?.source !== 'pc' ? (
+                <TouchableOpacity
+                  style={styles.openBtn}
+                  onPress={() => onBackupSingle(preview)}
+                  activeOpacity={0.85}
+                  disabled={previewActionBusy}
+                >
+                  <Ionicons name="cloud-upload-outline" size={16} color="#0B1220" />
+                  <Text style={styles.openBtnText}>
+                    {savedConn && isItemBackedUp(preview, savedConn, doneMap) ? 'Synced' : 'Backup'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
+              <TouchableOpacity
                 style={styles.removeBtn}
                 onPress={() => askRemoveItem(preview)}
                 activeOpacity={0.85}
+                disabled={previewActionBusy}
               >
                 <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
-                <Text style={styles.removeBtnText}>Remove</Text>
+                <Text style={styles.removeBtnText}>{preview?.source === 'pc' ? 'Delete' : 'Remove'}</Text>
               </TouchableOpacity>
             </View>
           </SafeAreaView>
@@ -880,9 +1252,11 @@ export default function PhoneStorageScreen({ onBack }) {
       <PcBackupModal
         visible={backupOpen}
         items={allItems}
+        onBackupDone={refreshSyncState}
         onClose={() => {
           setBackupOpen(false);
           checkPc();
+          refreshSyncState();
         }}
       />
     </View>
@@ -899,7 +1273,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 10,
     marginHorizontal: 14,
-    marginTop: 12,
+    marginTop: 10,
     padding: 12,
     borderRadius: 14,
     backgroundColor: 'rgba(14, 165, 233, 0.1)',
@@ -911,8 +1285,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     marginHorizontal: 14,
-    marginTop: 12,
-    padding: 12,
+    marginTop: 10,
+    padding: 11,
     borderRadius: 14,
     backgroundColor: 'rgba(99, 102, 241, 0.12)',
     borderWidth: 1,
@@ -941,17 +1315,65 @@ const styles = StyleSheet.create({
   statusDotOnline: { backgroundColor: '#34D399' },
   statusDotOffline: { backgroundColor: '#F87171' },
   backupBarTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800', flexShrink: 1 },
-  backupBarHint: { color: '#94A3B8', fontSize: 11, marginTop: 3 },
+  backupBarHint: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
   backupBarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 10,
     backgroundColor: '#38BDF8',
   },
   backupBarBtnText: { color: '#0B1220', fontSize: 12, fontWeight: '900' },
+  modeSwitch: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 14,
+    marginTop: 10,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.18)',
+  },
+  modeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  modeBtnActive: { backgroundColor: '#38BDF8' },
+  modeText: { color: '#94A3B8', fontSize: 12, fontWeight: '800' },
+  modeTextActive: { color: '#0B1220' },
+  driveSearchRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 14,
+    marginTop: 10,
+  },
+  driveSearchInput: {
+    flex: 1,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+    color: '#E2E8F0',
+    fontSize: 12.5,
+  },
+  driveSearchBtn: {
+    width: 40,
+    borderRadius: 11,
+    backgroundColor: '#38BDF8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driveMetaText: { color: '#94A3B8', fontSize: 11, marginHorizontal: 14, marginTop: 8 },
   permissionBody: { flex: 1, gap: 4 },
   permissionTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
   permissionText: { color: '#94A3B8', fontSize: 11.5, lineHeight: 16 },
@@ -979,7 +1401,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(248, 113, 113, 0.3)',
   },
   errorText: { flex: 1, color: '#FCA5A5', fontSize: 11.5, lineHeight: 16 },
-  foldersBox: { marginTop: 14, paddingHorizontal: 14, gap: 8 },
+  foldersBox: { marginTop: 12, paddingHorizontal: 14, gap: 8 },
   foldersHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800', letterSpacing: 0.2 },
   addFolderBtn: {
@@ -1018,7 +1440,7 @@ const styles = StyleSheet.create({
   staleText: { color: '#FCD34D', fontSize: 10.5 },
   restoreRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   restoreText: { color: '#7DD3FC', fontSize: 10.5, fontWeight: '700' },
-  catRow: { gap: 8, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 4, alignItems: 'center' },
+  catRow: { gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4, alignItems: 'center' },
   catChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1055,11 +1477,24 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(2, 6, 23, 0.75)',
   },
   videoBadgeText: { color: '#E2E8F0', fontSize: 8.5, fontWeight: '700' },
+  syncedBadge: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 19,
+    height: 19,
+    borderRadius: 10,
+    backgroundColor: '#34D399',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#020617',
+  },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.92)', justifyContent: 'center', padding: 14 },
   modalCard: { backgroundColor: '#0F172A', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: 'rgba(56, 189, 248, 0.25)' },
   modalCardFull: { flex: 1, maxHeight: '100%' },
   previewPdfBox: { flex: 1, width: '100%', minHeight: 360, borderRadius: 12, backgroundColor: '#020617', overflow: 'hidden' },
-  pdfCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 20 },
+  pdfCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
   pdfWebView: { flex: 1, backgroundColor: '#020617' },
   modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 },
   modalTitle: { flex: 1, color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
@@ -1074,36 +1509,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     paddingVertical: 11,
     borderRadius: 12,
     backgroundColor: '#38BDF8',
   },
-  shareBtnText: { color: '#0B1220', fontSize: 13, fontWeight: '900' },
+  shareBtnText: { color: '#0B1220', fontSize: 12.5, fontWeight: '900' },
   removeBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     paddingVertical: 11,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(248, 113, 113, 0.45)',
     backgroundColor: 'rgba(239, 68, 68, 0.12)',
   },
-  removeBtnText: { color: '#FCA5A5', fontSize: 13, fontWeight: '900' },
+  removeBtnText: { color: '#FCA5A5', fontSize: 12.5, fontWeight: '900' },
   openBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     paddingVertical: 11,
+    paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#34D399',
   },
-  openBtnText: { color: '#0B1220', fontSize: 13, fontWeight: '900' },
+  openBtnText: { color: '#0B1220', fontSize: 12.5, fontWeight: '900' },
   previewTextBox: { width: '100%', height: 360, borderRadius: 12, backgroundColor: '#020617', padding: 12 },
   previewTextScroll: { flex: 1 },
   previewText: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },

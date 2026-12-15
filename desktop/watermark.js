@@ -74,7 +74,7 @@ async function watermarkImage(filePath) {
     }))
     .filter((c) => c.left > -wmInfo.width && c.top > -wmInfo.height && c.left < w && c.top < h);
 
-  let pipeline = sharp(filePath).composite(composites);
+  let pipeline = sharp(filePath).composite(composites).withMetadata();
   if (ext === 'png') pipeline = pipeline.png();
   else if (ext === 'webp') pipeline = pipeline.webp({ quality: 92 });
   else pipeline = pipeline.jpeg({ quality: 92 });
@@ -147,4 +147,9 @@ async function applyWatermark(filePath, originalName) {
   return { watermarked: false };
 }
 
-module.exports = { applyWatermark, WATERMARK_VERSION, WATERMARK_PATH };
+function isWatermarkable(name) {
+  const ext = fileExt(name);
+  return IMAGE_EXTS.has(ext) || ext === 'pdf';
+}
+
+module.exports = { applyWatermark, WATERMARK_VERSION, WATERMARK_PATH, isWatermarkable, fileExt };

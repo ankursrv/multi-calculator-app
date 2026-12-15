@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self'; script-src 'self'"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'"
     />
     <title>PC Claude Backup</title>
     <link rel="stylesheet" href="styles.css" />
@@ -22,39 +22,65 @@
           </div>
           <div>
             <h1>PC Claude Backup</h1>
-            <p>Phone files backup to this PC</p>
+            <p>Personal Wi-Fi Cloud Drive on this PC</p>
           </div>
         </div>
-        <div id="statusPill" class="status-pill">
-          <span class="dot"></span>
-          <span id="statusText">Starting...</span>
+        <div class="topbar-right">
+          <div id="transferPill" class="transfer-pill hidden">
+            <span class="pulse"></span>
+            <span id="transferText">Receiving...</span>
+          </div>
+          <div id="statusPill" class="status-pill">
+            <span class="dot"></span>
+            <span id="statusText">Starting...</span>
+          </div>
         </div>
       </header>
 
-      <main class="content">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="connect">Connect &amp; Status</button>
+        <button class="tab" data-tab="drive">PC Drive Browser</button>
+        <button class="tab" data-tab="settings">Storage &amp; Settings</button>
+      </nav>
+
+      <!-- TAB 1: Connect & Status -->
+      <main id="tab-connect" class="content tab-panel active">
         <section class="card connect-card">
           <div class="card-head">
             <div>
-              <span class="eyebrow">Connect your phone</span>
-              <h2>Enter this address in the phone app</h2>
+              <span class="eyebrow">Pair your phone</span>
+              <h2>Scan QR or enter address in the phone app</h2>
             </div>
             <span id="hostName" class="muted"></span>
           </div>
 
-          <div id="addressList" class="address-list"></div>
-
-          <div class="pair-row">
-            <div class="pair-box">
-              <span class="label">Pair code</span>
-              <strong id="pairCode">------</strong>
+          <div class="connect-split">
+            <div class="qr-box">
+              <img id="qrImage" alt="Pair QR code" class="qr-img hidden" />
+              <div id="qrPlaceholder" class="qr-placeholder">Generating QR...</div>
+              <span class="qr-caption">Open Backup to PC &rarr; Scan QR</span>
             </div>
-            <button id="copyBtn" class="btn primary">Copy address and code</button>
-          </div>
 
-          <p class="hint">
-            Phone and PC must be on the same Wi-Fi. Open PC Claude Storage on the phone, tap
-            Backup to PC, and enter the address and pair code above.
-          </p>
+            <div class="connect-details">
+              <div id="addressList" class="address-list"></div>
+
+              <div class="pair-row">
+                <div class="pair-box">
+                  <span class="label">Pair code</span>
+                  <strong id="pairCode">------</strong>
+                </div>
+                <div class="btn-col">
+                  <button id="copyBtn" class="btn primary">Copy address &amp; code</button>
+                  <button id="regenCodeBtn" class="btn">New pair code</button>
+                </div>
+              </div>
+
+              <p class="hint">
+                Phone and PC must be on the same Wi-Fi. Once paired, your phone connects
+                automatically even if you close this window (it stays in the system tray).
+              </p>
+            </div>
+          </div>
         </section>
 
         <section class="grid">
@@ -65,7 +91,6 @@
               <button id="openFolderBtn" class="btn">Open folder</button>
               <button id="changeFolderBtn" class="btn primary">Change folder</button>
             </div>
-            <p class="hint">Files are saved inside this folder in Device / category subfolders.</p>
           </div>
 
           <div class="card stat-card">
@@ -81,6 +106,20 @@
           </div>
         </section>
 
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">Paired phones</span>
+              <h2>Trusted devices</h2>
+            </div>
+            <span id="devicesCount" class="muted">0 devices</span>
+          </div>
+          <div id="devicesEmpty" class="empty">
+            No phones paired yet. Scan the QR code or enter the pair code on your phone.
+          </div>
+          <div id="devicesList" class="recent-list"></div>
+        </section>
+
         <section class="card recent-card">
           <div class="card-head">
             <h2>Recent uploads</h2>
@@ -91,15 +130,88 @@
           </div>
           <div id="recentList" class="recent-list"></div>
         </section>
+      </main>
 
-        <section class="card help-card">
-          <h2>How it works</h2>
-          <ol>
-            <li>Install PC Claude Backup on your PC and keep it open.</li>
-            <li>On the phone, open PC Claude Storage and tap Backup to PC.</li>
-            <li>Enter the address and pair code, then tap Backup now.</li>
-            <li>Files are saved in the backup folder on this PC.</li>
-          </ol>
+      <!-- TAB 2: PC Drive Browser -->
+      <main id="tab-drive" class="content tab-panel">
+        <section class="card">
+          <div class="drive-toolbar">
+            <input
+              id="driveSearch"
+              class="search-input"
+              type="search"
+              placeholder="Search backed-up photos, docs, folders, devices..."
+            />
+            <button id="refreshDriveBtn" class="btn">Refresh</button>
+          </div>
+          <div id="driveCats" class="cat-pills">
+            <button class="cat-pill active" data-cat="all">All</button>
+            <button class="cat-pill" data-cat="photo">Photos</button>
+            <button class="cat-pill" data-cat="video">Videos</button>
+            <button class="cat-pill" data-cat="screenshot">Screenshots</button>
+            <button class="cat-pill" data-cat="whatsapp">WhatsApp</button>
+            <button class="cat-pill" data-cat="pdf">Documents</button>
+            <button class="cat-pill" data-cat="audio">Audio</button>
+            <button class="cat-pill" data-cat="archive">Zip / APK</button>
+          </div>
+          <div id="driveSummary" class="muted drive-summary"></div>
+          <div id="driveEmpty" class="empty hidden">No backed-up files match this filter.</div>
+          <div id="driveList" class="recent-list drive-list"></div>
+        </section>
+      </main>
+
+      <!-- TAB 3: Storage & Settings -->
+      <main id="tab-settings" class="content tab-panel">
+        <section class="card">
+          <span class="eyebrow">Drive capacity</span>
+          <h2>PC storage health</h2>
+          <div class="disk-bar-wrap">
+            <div class="disk-track">
+              <div id="diskFill" class="disk-fill"></div>
+            </div>
+            <div class="disk-meta">
+              <span id="diskUsedText">-</span>
+              <span id="diskFreeText">-</span>
+            </div>
+          </div>
+          <div id="categoryBreakdown" class="breakdown-grid"></div>
+        </section>
+
+        <section class="card settings-card">
+          <span class="eyebrow">Preferences</span>
+          <h2>Backup &amp; Windows integration</h2>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Start automatically with Windows</strong>
+              <p>Keep the backup server ready in the tray whenever your PC turns on.</p>
+            </div>
+            <input id="autoStartToggle" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Embed "Claude Backup" watermark on PC files</strong>
+              <p>Off by default so original photos &amp; PDFs stay 100% untouched. Turn on only if you want visible stamps on saved copies.</p>
+            </div>
+            <input id="watermarkToggle" type="checkbox" />
+          </label>
+
+          <div class="toggle-row">
+            <div>
+              <strong>Windows Firewall access (Port 47800)</strong>
+              <p>If your phone says "PC is not answering" on the same Wi-Fi, allow incoming LAN traffic here.</p>
+            </div>
+            <button id="firewallBtn" class="btn">Allow in Firewall</button>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <strong>App updates (GitHub Releases)</strong>
+              <p id="updateStatusText">Checking version...</p>
+            </div>
+            <button id="checkUpdatesBtn" class="btn primary">Check for updates</button>
+          </div>
         </section>
       </main>
     </div>

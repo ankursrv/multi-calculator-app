@@ -14,7 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const FOLDERS_KEY = '@pc_storage_folders_v1';
 const HIDDEN_KEY = '@pc_storage_hidden_v1';
-const MAX_MEDIA = 1200; // keep the first load fast on big galleries
+const MAX_MEDIA = 5000; // cap scan at 5,000 items for smooth performance
 const MAX_HIDDEN = 5000;
 
 // Only photo + video are asked for. Audio is read through folders instead,
@@ -156,7 +156,7 @@ export async function scanMediaLibrary({ max = MAX_MEDIA } = {}) {
     let after;
     let guard = 0;
 
-    while (items.length < max && guard < 30) {
+    while (items.length < max && guard < 60) {
       guard += 1;
       const page = await MediaLibrary.getAssetsAsync({
         first: 100,
@@ -361,7 +361,7 @@ export async function removeFolder(uri) {
   return next;
 }
 
-const MAX_FOLDER_FILES = 2000;
+const MAX_FOLDER_FILES = 5000;
 const MAX_FOLDER_DEPTH = 4;
 
 // Lists the files inside a folder, including its sub folders (DCIM/Camera,

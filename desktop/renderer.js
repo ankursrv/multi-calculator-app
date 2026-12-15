@@ -9,11 +9,34 @@ const recentEmpty = document.getElementById('recentEmpty');
 const recentCount = document.getElementById('recentCount');
 const statusPill = document.getElementById('statusPill');
 const statusText = document.getElementById('statusText');
+const transferPill = document.getElementById('transferPill');
+const transferText = document.getElementById('transferText');
 const hostName = document.getElementById('hostName');
 const serverVersion = document.getElementById('serverVersion');
+const qrImage = document.getElementById('qrImage');
+const qrPlaceholder = document.getElementById('qrPlaceholder');
+const devicesList = document.getElementById('devicesList');
+const devicesEmpty = document.getElementById('devicesEmpty');
+const devicesCount = document.getElementById('devicesCount');
+
+const driveSearch = document.getElementById('driveSearch');
+const driveCats = document.getElementById('driveCats');
+const driveSummary = document.getElementById('driveSummary');
+const driveList = document.getElementById('driveList');
+const driveEmpty = document.getElementById('driveEmpty');
+
+const diskFill = document.getElementById('diskFill');
+const diskUsedText = document.getElementById('diskUsedText');
+const diskFreeText = document.getElementById('diskFreeText');
+const categoryBreakdown = document.getElementById('categoryBreakdown');
+const autoStartToggle = document.getElementById('autoStartToggle');
+const watermarkToggle = document.getElementById('watermarkToggle');
+const updateStatusText = document.getElementById('updateStatusText');
 
 let currentState = null;
+let driveCategory = 'all';
 let toastTimer = null;
+let lastQrKey = '';
 
 function formatSize(bytes) {
   const n = Number(bytes) || 0;
@@ -43,7 +66,24 @@ function showToast(text) {
   el.textContent = text;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+async function refreshQr(state) {
+  const primary = (state?.addresses || [])[0]?.url || state?.hostUrl || '';
+  const key = `${primary}|${state?.pairCode || ''}`;
+  if (key === lastQrKey) return;
+  lastQrKey = key;
+  const res = await window.desktop.getQr();
+  if (res && res.ok && res.dataUrl) {
+    qrImage.src = res.dataUrl;
+    qrImage.classList.remove('hidden');
+    qrPlaceholder.classList.add('hidden');
+  } else {
+    qrImage.classList.add('hidden');
+    qrPlaceholder.classList.remove('hidden');
+    qrPlaceholder.textContent = res?.error || 'Connect to Wi-Fi for QR';
+  }
 }
 
 function renderAddresses(list) {
@@ -57,7 +97,7 @@ function renderAddresses(list) {
     addressList.appendChild(item);
     return;
   }
-  list.forEach((entry) => {
+  list.slice(0, 3).forEach((entry) => {
     const item = document.createElement('div');
     item.className = 'address-item';
     const wrap = document.createElement('div');
@@ -69,7 +109,7 @@ function renderAddresses(list) {
     wrap.appendChild(code);
     wrap.appendChild(meta);
     const copyBtn = document.createElement('button');
-    copyBtn.className = 'btn';
+    copyBtn.className = 'btn small';
     copyBtn.textContent = 'Copy';
     copyBtn.addEventListener('click', () => {
       window.desktop.copyText(entry.url);
@@ -78,6 +118,38 @@ function renderAddresses(list) {
     item.appendChild(wrap);
     item.appendChild(copyBtn);
     addressList.appendChild(item);
+  });
+}
+
+function renderDevices(devices) {
+  devicesList.textContent = '';
+  const list = Array.isArray(devices) ? devices : [];
+  devicesEmpty.style.display = list.length ? 'none' : 'block';
+  devicesCount.textContent = `${list.length} device${list.length === 1 ? '' : 's'}`;
+  list.forEach((dev) => {
+    const item = document.createElement('div');
+    item.className = 'recent-item';
+    const wrap = document.createElement('div');
+    wrap.className = 'recent-main';
+    const name = document.createElement('div');
+    name.className = 'recent-name';
+    name.textContent = dev.name || dev.id || 'Phone';
+    const meta = document.createElement('div');
+    meta.className = 'recent-meta';
+    meta.textContent = `Last seen ${formatDate(dev.lastSeenAt || dev.createdAt)}`;
+    wrap.appendChild(name);
+    wrap.appendChild(meta);
+    const btn = document.createElement('button');
+    btn.className = 'btn small danger';
+    btn.textContent = 'Revoke';
+    btn.addEventListener('click', async () => {
+      const res = await window.desktop.revokeDevice(dev.id);
+      if (res?.state) render(res.state);
+      showToast('Device disconnected');
+    });
+    item.appendChild(wrap);
+    item.appendChild(btn);
+    devicesList.appendChild(item);
   });
 }
 
@@ -90,6 +162,7 @@ function renderRecent(recent) {
     const item = document.createElement('div');
     item.className = 'recent-item';
     const wrap = document.createElement('div');
+    wrap.className = 'recent-main';
     const name = document.createElement('div');
     name.className = 'recent-name';
     name.textContent = file.name || 'file';
@@ -98,13 +171,113 @@ function renderRecent(recent) {
     meta.textContent = `${file.path || file.category || 'other'} · ${formatDate(file.savedAt)}`;
     wrap.appendChild(name);
     wrap.appendChild(meta);
+    const right = document.createElement('div');
+    right.className = 'recent-right';
     const size = document.createElement('span');
     size.className = 'recent-size';
     size.textContent = formatSize(file.size);
+    const openBtn = document.createElement('button');
+    openBtn.className = 'btn small';
+    openBtn.textContent = 'Open';
+    openBtn.addEventListener('click', () => window.desktop.openFile(file.path));
+    right.appendChild(size);
+    right.appendChild(openBtn);
     item.appendChild(wrap);
-    item.appendChild(size);
+    item.appendChild(right);
     recentList.appendChild(item);
   });
+}
+
+function renderStorage(state) {
+  const disk = state.disk;
+  if (disk && disk.totalBytes > 0) {
+    const pct = Math.min(100, Math.round((disk.usedBytes / disk.totalBytes) * 100));
+    diskFill.style.width = `${pct}%`;
+    diskUsedText.textContent = `${formatSize(disk.usedBytes)} used (${pct}%)`;
+    diskFreeText.textContent = `${formatSize(disk.freeBytes)} free of ${formatSize(disk.totalBytes)}`;
+  } else {
+    diskFill.style.width = '0%';
+    diskUsedText.textContent = 'Disk stats unavailable';
+    diskFreeText.textContent = '';
+  }
+
+  categoryBreakdown.textContent = '';
+  const cats = state.stats?.categories || {};
+  const entries = Object.entries(cats);
+  if (!entries.length) {
+    const note = document.createElement('span');
+    note.className = 'muted';
+    note.textContent = 'No backed-up categories yet.';
+    categoryBreakdown.appendChild(note);
+    return;
+  }
+  entries.forEach(([cat, info]) => {
+    const card = document.createElement('div');
+    card.className = 'breakdown-item';
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = cat;
+    const val = document.createElement('strong');
+    val.textContent = `${info.count} · ${formatSize(info.bytes)}`;
+    card.appendChild(label);
+    card.appendChild(val);
+    categoryBreakdown.appendChild(card);
+  });
+}
+
+async function refreshDrive() {
+  const res = await window.desktop.listFiles({
+    q: driveSearch.value || '',
+    category: driveCategory,
+    limit: 200,
+  });
+  const files = res?.files || [];
+  driveSummary.textContent = `Showing ${files.length} of ${res?.total || 0} backed-up files`;
+  driveList.textContent = '';
+  driveEmpty.classList.toggle('hidden', files.length > 0);
+  files.forEach((file) => {
+    const item = document.createElement('div');
+    item.className = 'recent-item';
+    const wrap = document.createElement('div');
+    wrap.className = 'recent-main';
+    const name = document.createElement('div');
+    name.className = 'recent-name';
+    name.textContent = file.name || 'file';
+    const meta = document.createElement('div');
+    meta.className = 'recent-meta';
+    meta.textContent = `${file.device || 'Phone'} / ${file.sub || file.category} · ${formatDate(file.savedAt)}`;
+    wrap.appendChild(name);
+    wrap.appendChild(meta);
+
+    const right = document.createElement('div');
+    right.className = 'recent-right';
+    const size = document.createElement('span');
+    size.className = 'recent-size';
+    size.textContent = formatSize(file.size);
+    const openBtn = document.createElement('button');
+    openBtn.className = 'btn small';
+    openBtn.textContent = 'Open';
+    openBtn.addEventListener('click', () => window.desktop.openFile(file.path));
+    const showBtn = document.createElement('button');
+    showBtn.className = 'btn small';
+    showBtn.textContent = 'Folder';
+    showBtn.addEventListener('click', () => window.desktop.showInFolder(file.path));
+    right.appendChild(size);
+    right.appendChild(openBtn);
+    right.appendChild(showBtn);
+
+    item.appendChild(wrap);
+    item.appendChild(right);
+    driveList.appendChild(item);
+  });
+}
+
+function renderUpdateStatus(status) {
+  if (!status || !status.message) {
+    updateStatusText.textContent = `Current version ${currentState?.version || '-'}`;
+    return;
+  }
+  updateStatusText.textContent = status.message;
 }
 
 function render(state) {
@@ -112,18 +285,57 @@ function render(state) {
   const running = !!currentState.running;
   statusPill.classList.toggle('online', running);
   statusText.textContent = running ? `Running on port ${currentState.port}` : 'Server is not running';
+
+  const active = currentState.activeTransfers || [];
+  if (active.length > 0) {
+    transferPill.classList.remove('hidden');
+    transferText.textContent = `Receiving ${active[0].name} (${formatSize(active[0].bytes)})`;
+  } else {
+    transferPill.classList.add('hidden');
+  }
+
   hostName.textContent = currentState.hostName || '';
   pairCode.textContent = currentState.pairCode || '------';
   folderPath.textContent = currentState.receiveDir || '-';
   serverVersion.textContent = currentState.version ? `Version ${currentState.version}` : '';
+  autoStartToggle.checked = !!currentState.autoStart;
+  watermarkToggle.checked = !!currentState.watermarkEnabled;
+
   renderAddresses(currentState.addresses || []);
+  renderDevices(currentState.pairedDevices || []);
   renderRecent(currentState.recent || []);
+  renderStorage(currentState);
+  renderUpdateStatus(currentState.updateStatus);
+  refreshQr(currentState);
 
   const stats = currentState.stats || {};
   fileCount.textContent = String(stats.files || 0);
   totalSize.textContent = formatSize(stats.bytes || 0);
   lastBackup.textContent = stats.lastBackup ? formatDate(stats.lastBackup) : 'Never';
 }
+
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    const panel = document.getElementById(`tab-${btn.dataset.tab}`);
+    if (panel) panel.classList.add('active');
+    if (btn.dataset.tab === 'drive') refreshDrive();
+  });
+});
+
+driveCats.addEventListener('click', (e) => {
+  const pill = e.target.closest('.cat-pill');
+  if (!pill) return;
+  driveCats.querySelectorAll('.cat-pill').forEach((p) => p.classList.remove('active'));
+  pill.classList.add('active');
+  driveCategory = pill.dataset.cat || 'all';
+  refreshDrive();
+});
+
+driveSearch.addEventListener('input', () => refreshDrive());
+document.getElementById('refreshDriveBtn').addEventListener('click', () => refreshDrive());
 
 document.getElementById('openFolderBtn').addEventListener('click', async () => {
   const res = await window.desktop.openFolder();
@@ -149,5 +361,34 @@ document.getElementById('copyBtn').addEventListener('click', () => {
   showToast('Address and code copied');
 });
 
+document.getElementById('regenCodeBtn').addEventListener('click', async () => {
+  const res = await window.desktop.regenerateCode();
+  if (res?.state) render(res.state);
+  showToast('New pair code generated');
+});
+
+autoStartToggle.addEventListener('change', async () => {
+  const res = await window.desktop.setAutoStart(autoStartToggle.checked);
+  if (res?.state) render(res.state);
+  showToast(autoStartToggle.checked ? 'Windows auto-start enabled' : 'Windows auto-start disabled');
+});
+
+watermarkToggle.addEventListener('change', async () => {
+  const res = await window.desktop.setWatermark(watermarkToggle.checked);
+  if (res?.state) render(res.state);
+  showToast(watermarkToggle.checked ? 'PC watermark enabled' : 'PC watermark disabled (originals untouched)');
+});
+
+document.getElementById('firewallBtn').addEventListener('click', async () => {
+  const res = await window.desktop.allowFirewall();
+  showToast(res?.ok ? 'Windows Firewall rule added' : (res?.error || 'Could not update firewall'));
+});
+
+document.getElementById('checkUpdatesBtn').addEventListener('click', async () => {
+  const res = await window.desktop.checkUpdates();
+  if (res && !res.ok && res.message) showToast(res.message);
+});
+
 window.desktop.getState().then(render);
 window.desktop.onState(render);
+window.desktop.onUpdateStatus(renderUpdateStatus);

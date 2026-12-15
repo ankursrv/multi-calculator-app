@@ -6,12 +6,16 @@ import {
   scanMediaLibrary,
   loadHidden,
 } from './phoneFiles';
-import { autoBackup, loadConnection } from './pcBackup';
+import { autoBackup, loadBackupPrefs, loadConnection } from './pcBackup';
 
-// Runs when the app opens in the foreground. It reads the same media and
-// folder files as PC Claude Storage and sends only new files to the PC.
-export async function runAutoBackup({ onProgress } = {}) {
+// Runs when the app opens in the foreground or via scheduled background task.
+// Sends only new files to the connected PC.
+export async function runAutoBackup({ onProgress, background = false } = {}) {
   if (Platform.OS === 'web') return { skipped: true, reason: 'unsupported' };
+
+  const prefs = await loadBackupPrefs();
+  if (!prefs.autoBackupEnabled) return { skipped: true, reason: 'disabled' };
+  if (background && !prefs.backgroundSyncEnabled) return { skipped: true, reason: 'bg-disabled' };
 
   const connection = await loadConnection();
   if (!connection) return { skipped: true, reason: 'no-connection' };
@@ -28,7 +32,12 @@ export async function runAutoBackup({ onProgress } = {}) {
 
   const hidden = await loadHidden();
   const hideSet = new Set(hidden);
-  const items = [...mediaItems, ...(folderRes.items || [])].filter((item) => !hideSet.has(item.key));
+  let items = [...mediaItems, ...(folderRes.items || [])].filter((item) => !hideSet.has(item.key));
+
+  if (!prefs.includeVideosInAuto) {
+    items = items.filter((item) => item.category !== 'video' && item.type !== 'video');
+  }
+
   if (!items.length) return { skipped: true, reason: 'no-files' };
 
   return autoBackup({ items, connection, onProgress });

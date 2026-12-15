@@ -1,15 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
+import { loadBackupPrefs } from '../lib/pcBackup';
 import { runAutoBackup } from '../lib/pcAutoBackup';
+import { syncBackgroundTaskRegistration } from '../lib/pcBackgroundTask';
 
-// Headless component. Runs auto backup when the app opens and when it comes
-// back to the foreground. It never blocks the UI.
+// Headless component. Registers OS background sync and runs auto backup when
+// the app opens or returns to the foreground.
 export default function PcAutoBackupRunner() {
   const busyRef = useRef(false);
 
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
     let timer = null;
+
+    loadBackupPrefs()
+      .then((prefs) =>
+        syncBackgroundTaskRegistration(!!(prefs.autoBackupEnabled && prefs.backgroundSyncEnabled))
+      )
+      .catch(() => {});
 
     const run = async () => {
       if (busyRef.current) return;

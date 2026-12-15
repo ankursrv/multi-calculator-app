@@ -2,12 +2,27 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktop', {
   getState: () => ipcRenderer.invoke('get-state'),
+  getQr: () => ipcRenderer.invoke('get-qr'),
   onState: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('state', listener);
     return () => ipcRenderer.removeListener('state', listener);
   },
+  onUpdateStatus: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('update-status', listener);
+    return () => ipcRenderer.removeListener('update-status', listener);
+  },
   openFolder: () => ipcRenderer.invoke('open-folder'),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  regenerateCode: () => ipcRenderer.invoke('regenerate-code'),
+  setWatermark: (enabled) => ipcRenderer.invoke('set-watermark', enabled),
+  setAutoStart: (enabled) => ipcRenderer.invoke('set-auto-start', enabled),
+  revokeDevice: (deviceId) => ipcRenderer.invoke('revoke-device', deviceId),
+  listFiles: (query) => ipcRenderer.invoke('list-files', query),
+  openFile: (relPath) => ipcRenderer.invoke('open-file', relPath),
+  showInFolder: (relPath) => ipcRenderer.invoke('show-in-folder', relPath),
+  checkUpdates: () => ipcRenderer.invoke('check-updates'),
+  allowFirewall: () => ipcRenderer.invoke('allow-firewall'),
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
 });

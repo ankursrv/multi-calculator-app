@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -10,35 +12,104 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import { HIT_SLOP } from '../theme/touch';
 import {
   backupItems,
+  clearConnection,
   connectDesktop,
+  DEFAULT_BACKUP_PREFS,
   getDeviceName,
+  isItemBackedUp,
   itemSignature,
+  loadBackupPrefs,
+  loadConnection,
   loadDoneMap,
   normalizeServerUrl,
+  pairDesktop,
+  saveBackupPrefs,
   saveConnection,
   saveDoneMap,
 } from '../lib/pcBackup';
+import { syncBackgroundTaskRegistration } from '../lib/pcBackgroundTask';
 import { prettySize } from '../lib/phoneFiles';
 
-export default function PcBackupModal({ visible, items, onClose }) {
+export default function PcBackupModal({ visible, items, onClose, onBackupDone }) {
   const [url, setUrl] = useState('');
   const [code, setCode] = useState('');
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [checkingSaved, setCheckingSaved] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
+  const [scope, setScope] = useState('pending'); // 'pending' | 'all'
+  const [doneMap, setDoneMap] = useState({});
+  const [prefs, setPrefs] = useState(DEFAULT_BACKUP_PREFS);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const abortRef = useRef(null);
+  const scanLockRef = useRef(false);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // Auto-load saved connection, doneMap & preferences whenever modal opens.
+  useEffect(() => {
+    if (!visible) return undefined;
+    let active = true;
+    scanLockRef.current = false;
+
+    const timer = setTimeout(async () => {
+      if (!active) return;
+      setError('');
+      setProgress(null);
+      setResult(null);
+      setScannerOpen(false);
+      const [saved, done, loadedPrefs] = await Promise.all([
+        loadConnection(),
+        loadDoneMap(),
+        loadBackupPrefs(),
+      ]);
+      if (!active) return;
+      setDoneMap(done || {});
+      setPrefs(loadedPrefs || DEFAULT_BACKUP_PREFS);
+      if (saved && saved.url) {
+        setUrl(saved.url);
+        setCode(saved.pairCode || '');
+        setCheckingSaved(true);
+        try {
+          const live = await connectDesktop(saved, { timeoutMs: 4000 });
+          await saveConnection(live);
+          if (active) setInfo(live);
+        } catch {
+          if (active) {
+            setInfo(saved);
+            setError(`${saved.hostName || 'PC'} is currently offline. Open PC Claude Backup on your PC.`);
+          }
+        } finally {
+          if (active) setCheckingSaved(false);
+        }
+      } else {
+        setInfo(null);
+      }
+    }, 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [visible]);
+
   const list = useMemo(() => (Array.isArray(items) ? items : []), [items]);
+  const pendingList = useMemo(() => {
+    if (!info) return list;
+    return list.filter((item) => !isItemBackedUp(item, info, doneMap));
+  }, [list, info, doneMap]);
+
+  const targetList = scope === 'all' ? list : pendingList;
   const totalBytes = useMemo(
-    () => list.reduce((sum, item) => sum + (Number(item.size) || 0), 0),
-    [list]
+    () => targetList.reduce((sum, item) => sum + (Number(item.size) || 0), 0),
+    [targetList]
   );
 
   const resetTransient = () => {
@@ -48,24 +119,22 @@ export default function PcBackupModal({ visible, items, onClose }) {
   };
 
   const handleClose = () => {
-    // Close and cancel even while an upload is running.
     abortRef.current?.abort();
     abortRef.current = null;
     setBusy(false);
+    setScannerOpen(false);
     resetTransient();
-    setInfo(null);
-    setCode('');
     onClose?.();
   };
 
-  const onConnect = async () => {
+  const performPair = async (targetUrl, targetCode, hostUrl = '') => {
     resetTransient();
-    const cleanUrl = normalizeServerUrl(url);
+    const cleanUrl = normalizeServerUrl(targetUrl);
     if (!cleanUrl) {
       setError('Enter the PC address shown in the desktop app.');
       return;
     }
-    if (!/^\d{6}$/.test(code.trim())) {
+    if (!/^\d{6}$/.test(String(targetCode || '').trim())) {
       setError('Enter the 6 digit pair code.');
       return;
     }
@@ -74,11 +143,15 @@ export default function PcBackupModal({ visible, items, onClose }) {
     abortRef.current = controller;
     setBusy(true);
     try {
-      const res = await connectDesktop(cleanUrl, code.trim(), { signal: controller.signal });
+      const res = await pairDesktop(cleanUrl, String(targetCode).trim(), {
+        hostUrl,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) return;
       await saveConnection(res);
       if (controller.signal.aborted) return;
-      setUrl(cleanUrl);
+      setUrl(res.url || cleanUrl);
+      setCode(String(targetCode).trim());
       setInfo(res);
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -92,10 +165,43 @@ export default function PcBackupModal({ visible, items, onClose }) {
     }
   };
 
+  const onConnect = () => performPair(url, code);
+
+  const openQrScanner = async () => {
+    setError('');
+    if (!cameraPermission?.granted) {
+      const res = await requestCameraPermission();
+      if (!res?.granted) {
+        setError('Camera permission is required to scan the PC QR code.');
+        return;
+      }
+    }
+    scanLockRef.current = false;
+    setScannerOpen(true);
+  };
+
+  const onQrScanned = ({ data }) => {
+    if (scanLockRef.current) return;
+    scanLockRef.current = true;
+    setScannerOpen(false);
+    try {
+      const parsed = JSON.parse(String(data || '{}'));
+      if (parsed && parsed.url && parsed.code) {
+        setUrl(String(parsed.url));
+        setCode(String(parsed.code));
+        performPair(parsed.url, parsed.code, parsed.hostUrl || '');
+        return;
+      }
+    } catch {
+      // fall through
+    }
+    setError('Invalid QR code. Scan the QR shown in PC Claude Backup.');
+  };
+
   const onBackup = async () => {
     if (!info || busy) return;
-    if (!list.length) {
-      setError('No files to back up.');
+    if (!targetList.length) {
+      setError(scope === 'pending' ? 'All files are already backed up to this PC!' : 'No files to back up.');
       return;
     }
     resetTransient();
@@ -103,13 +209,11 @@ export default function PcBackupModal({ visible, items, onClose }) {
     abortRef.current?.abort();
     abortRef.current = controller;
     setBusy(true);
-    setProgress({ current: 0, total: list.length, uploaded: 0, skipped: 0, failed: 0 });
+    setProgress({ current: 0, total: targetList.length, uploaded: 0, skipped: 0, failed: 0 });
     try {
-      // Check the PC again before uploading. The address can change after a
-      // router or PC restart, and the PC app may have been closed.
       let live;
       try {
-        live = await connectDesktop(info.url, info.pairCode, { signal: controller.signal });
+        live = await connectDesktop(info, { signal: controller.signal });
       } catch (err) {
         if (controller.signal.aborted) return;
         setProgress(null);
@@ -123,9 +227,8 @@ export default function PcBackupModal({ visible, items, onClose }) {
 
       const done = await loadDoneMap();
       const res = await backupItems({
-        url: live.url,
-        pairCode: live.pairCode,
-        items: list,
+        connection: live,
+        items: targetList,
         deviceName: getDeviceName(),
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
@@ -134,6 +237,8 @@ export default function PcBackupModal({ visible, items, onClose }) {
         },
       });
       await saveDoneMap(done);
+      setDoneMap({ ...done });
+      onBackupDone?.();
       if (controller.signal.aborted) return;
       setResult(res);
       if (res.failed > 0 && res.lastError) setError(res.lastError);
@@ -148,6 +253,19 @@ export default function PcBackupModal({ visible, items, onClose }) {
     }
   };
 
+  const updatePref = async (patch) => {
+    const next = await saveBackupPrefs({ ...prefs, ...patch });
+    setPrefs(next);
+    await syncBackgroundTaskRegistration(!!(next.autoBackupEnabled && next.backgroundSyncEnabled));
+  };
+
+  const onSwitchPc = async () => {
+    resetTransient();
+    await clearConnection();
+    setInfo(null);
+    setCode('');
+  };
+
   const percent = progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
   return (
@@ -159,7 +277,7 @@ export default function PcBackupModal({ visible, items, onClose }) {
               <MaterialCommunityIcons name="cloud-upload-outline" size={20} color="#7DD3FC" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Backup to PC</Text>
-                <Text style={styles.subtitle}>Send files to your PC over Wi-Fi</Text>
+                <Text style={styles.subtitle}>Personal Wi-Fi Cloud Drive</Text>
               </View>
             </View>
             <TouchableOpacity onPress={handleClose} hitSlop={HIT_SLOP} activeOpacity={0.8}>
@@ -167,138 +285,217 @@ export default function PcBackupModal({ visible, items, onClose }) {
             </TouchableOpacity>
           </View>
 
-          {!info ? (
-            <View style={styles.body}>
-              <Text style={styles.label}>PC address</Text>
-              <TextInput
-                style={styles.input}
-                value={url}
-                onChangeText={setUrl}
-                placeholder="http://192.168.1.5:47800"
-                placeholderTextColor="#475569"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                editable={!busy}
-              />
-
-              <Text style={[styles.label, { marginTop: 12 }]}>Pair code</Text>
-              <TextInput
-                style={styles.input}
-                value={code}
-                onChangeText={(v) => setCode(v.replace(/[^0-9]/g, '').slice(0, 6))}
-                placeholder="6 digit code"
-                placeholderTextColor="#475569"
-                keyboardType="number-pad"
-                maxLength={6}
-                editable={!busy}
-              />
-
-              <TouchableOpacity
-                style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                onPress={onConnect}
-                activeOpacity={0.85}
-                disabled={busy}
-              >
-                {busy ? (
-                  <ActivityIndicator color="#0B1220" size="small" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Connect</Text>
-                )}
-              </TouchableOpacity>
-
-              <Text style={styles.hint}>
-                Open PC Claude Backup on your PC. The address and pair code are shown on its home screen.
-                Keep the phone and PC on the same Wi-Fi.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.body}>
-              <View style={styles.connectedBox}>
-                <View style={styles.connectedRow}>
-                  <Ionicons name="checkmark-circle" size={18} color="#34D399" />
-                  <Text style={styles.connectedName} numberOfLines={1}>
-                    {info.hostName || 'PC'}
-                  </Text>
-                </View>
-                <Text style={styles.connectedMeta} numberOfLines={1}>{info.url}</Text>
-                <Text style={styles.connectedMeta} numberOfLines={2}>
-                  {info.receiveDir || 'PC backup folder'}
+          <ScrollView showsVerticalScrollIndicator={false}>
+            {scannerOpen ? (
+              <View style={styles.scannerBox}>
+                <CameraView
+                  style={styles.camera}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={onQrScanned}
+                />
+                <Text style={styles.scannerHint}>
+                  Point your camera at the QR code shown in PC Claude Backup.
                 </Text>
-                <Text style={styles.autoText}>
-                  Auto backup is on. New files upload when the app opens.
-                </Text>
+                <TouchableOpacity style={styles.ghostBtn} onPress={() => setScannerOpen(false)} activeOpacity={0.85}>
+                  <Text style={styles.ghostBtnText}>Cancel scan</Text>
+                </TouchableOpacity>
               </View>
-
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryText}>{list.length} files ready</Text>
-                {totalBytes > 0 ? <Text style={styles.summaryText}>{prettySize(totalBytes)}</Text> : null}
-              </View>
-
-              {progress ? (
-                <View style={styles.progressBox}>
-                  <View style={styles.progressHead}>
-                    <Text style={styles.progressText} numberOfLines={1}>
-                      {progress.item ? progress.item.name : 'Finishing...'}
-                    </Text>
-                    <Text style={styles.progressCount}>
-                      {progress.current}/{progress.total}
-                    </Text>
-                  </View>
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${percent}%` }]} />
-                  </View>
-                  <Text style={styles.progressMeta}>
-                    Saved {progress.uploaded} · Skipped {progress.skipped} · Failed {progress.failed}
-                  </Text>
-                </View>
-              ) : null}
-
-              {result ? (
-                <View style={styles.resultBox}>
-                  <Text style={styles.resultTitle}>Backup complete</Text>
-                  <Text style={styles.resultText}>
-                    Saved {result.uploaded} · Already on PC {result.skipped} · Failed {result.failed}
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.actions}>
+            ) : !info ? (
+              <View style={styles.body}>
                 <TouchableOpacity
-                  style={[styles.primaryBtn, styles.flex1, (!list.length || busy) && styles.btnDisabled]}
-                  onPress={onBackup}
+                  style={styles.qrScanBtn}
+                  onPress={openQrScanner}
                   activeOpacity={0.85}
-                  disabled={!list.length || busy}
+                  disabled={busy}
+                >
+                  <Ionicons name="qr-code-outline" size={18} color="#0B1220" />
+                  <Text style={styles.qrScanBtnText}>Scan QR Code from PC</Text>
+                </TouchableOpacity>
+
+                <Text style={styles.orDivider}>or enter manually</Text>
+
+                <Text style={styles.label}>PC address</Text>
+                <TextInput
+                  style={styles.input}
+                  value={url}
+                  onChangeText={setUrl}
+                  placeholder="http://192.168.1.5:47800"
+                  placeholderTextColor="#475569"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  editable={!busy}
+                />
+
+                <Text style={[styles.label, { marginTop: 12 }]}>Pair code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={code}
+                  onChangeText={(v) => setCode(v.replace(/[^0-9]/g, '').slice(0, 6))}
+                  placeholder="6 digit code"
+                  placeholderTextColor="#475569"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  editable={!busy}
+                />
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, busy && styles.btnDisabled]}
+                  onPress={onConnect}
+                  activeOpacity={0.85}
+                  disabled={busy}
                 >
                   {busy ? (
                     <ActivityIndicator color="#0B1220" size="small" />
                   ) : (
-                    <Text style={styles.primaryBtnText}>
-                      {result ? 'Backup again' : `Backup ${list.length} files`}
-                    </Text>
+                    <Text style={styles.primaryBtnText}>Connect &amp; Trust PC</Text>
                   )}
                 </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.ghostBtn, busy && styles.btnDisabled]}
-                  onPress={() => {
-                    resetTransient();
-                    setInfo(null);
-                  }}
-                  activeOpacity={0.85}
-                  disabled={busy}
-                >
-                  <Text style={styles.ghostBtnText}>Change PC</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
 
-          {error ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle-outline" size={15} color="#FCA5A5" />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
+                <Text style={styles.hint}>
+                  Open PC Claude Backup on your PC and connect both devices to the same Wi-Fi.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.body}>
+                <View style={styles.connectedBox}>
+                  <View style={styles.connectedRow}>
+                    {checkingSaved ? (
+                      <ActivityIndicator size="small" color="#7DD3FC" />
+                    ) : (
+                      <Ionicons name="checkmark-circle" size={18} color="#34D399" />
+                    )}
+                    <Text style={styles.connectedName} numberOfLines={1}>
+                      {info.hostName || 'PC'}
+                    </Text>
+                  </View>
+                  <Text style={styles.connectedMeta} numberOfLines={1}>{info.url}</Text>
+                  <Text style={styles.connectedMeta} numberOfLines={2}>
+                    {info.receiveDir || 'PC backup folder'}
+                  </Text>
+                </View>
+
+                <View style={styles.scopeRow}>
+                  <TouchableOpacity
+                    style={[styles.scopeChip, scope === 'pending' && styles.scopeChipActive]}
+                    onPress={() => setScope('pending')}
+                    disabled={busy}
+                  >
+                    <Text style={[styles.scopeText, scope === 'pending' && styles.scopeTextActive]}>
+                      New only ({pendingList.length})
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.scopeChip, scope === 'all' && styles.scopeChipActive]}
+                    onPress={() => setScope('all')}
+                    disabled={busy}
+                  >
+                    <Text style={[styles.scopeText, scope === 'all' && styles.scopeTextActive]}>
+                      Verify all ({list.length})
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryText}>
+                    {targetList.length === 0 ? 'Everything is backed up' : `${targetList.length} files to backup`}
+                  </Text>
+                  {totalBytes > 0 ? <Text style={styles.summaryText}>{prettySize(totalBytes)}</Text> : null}
+                </View>
+
+                {progress ? (
+                  <View style={styles.progressBox}>
+                    <View style={styles.progressHead}>
+                      <Text style={styles.progressText} numberOfLines={1}>
+                        {progress.item ? progress.item.name : 'Finishing...'}
+                      </Text>
+                      <Text style={styles.progressCount}>
+                        {progress.current}/{progress.total}
+                      </Text>
+                    </View>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${percent}%` }]} />
+                    </View>
+                    <Text style={styles.progressMeta}>
+                      Saved {progress.uploaded} · Skipped {progress.skipped} · Failed {progress.failed}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {result ? (
+                  <View style={styles.resultBox}>
+                    <Text style={styles.resultTitle}>Backup complete</Text>
+                    <Text style={styles.resultText}>
+                      Saved {result.uploaded} · Already on PC {result.skipped} · Failed {result.failed}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <View style={styles.prefsBox}>
+                  <View style={styles.prefRow}>
+                    <Text style={styles.prefLabel}>Auto-backup on app open</Text>
+                    <Switch
+                      value={prefs.autoBackupEnabled}
+                      onValueChange={(val) => updatePref({ autoBackupEnabled: val })}
+                      trackColor={{ false: '#334155', true: '#0284C7' }}
+                      thumbColor={prefs.autoBackupEnabled ? '#38BDF8' : '#94A3B8'}
+                    />
+                  </View>
+                  <View style={styles.prefRow}>
+                    <Text style={styles.prefLabel}>Background sync (when app closed)</Text>
+                    <Switch
+                      value={prefs.backgroundSyncEnabled}
+                      onValueChange={(val) => updatePref({ backgroundSyncEnabled: val })}
+                      trackColor={{ false: '#334155', true: '#0284C7' }}
+                      thumbColor={prefs.backgroundSyncEnabled ? '#38BDF8' : '#94A3B8'}
+                    />
+                  </View>
+                  <View style={styles.prefRow}>
+                    <Text style={styles.prefLabel}>Include videos in auto-backup</Text>
+                    <Switch
+                      value={prefs.includeVideosInAuto}
+                      onValueChange={(val) => updatePref({ includeVideosInAuto: val })}
+                      trackColor={{ false: '#334155', true: '#0284C7' }}
+                      thumbColor={prefs.includeVideosInAuto ? '#38BDF8' : '#94A3B8'}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.actions}>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, styles.flex1, (!targetList.length || busy) && styles.btnDisabled]}
+                    onPress={onBackup}
+                    activeOpacity={0.85}
+                    disabled={!targetList.length || busy}
+                  >
+                    {busy ? (
+                      <ActivityIndicator color="#0B1220" size="small" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>
+                        {targetList.length === 0 ? 'All Synced' : `Backup ${targetList.length} files`}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.ghostBtn, styles.switchBtn, busy && styles.btnDisabled]}
+                    onPress={onSwitchPc}
+                    activeOpacity={0.85}
+                    disabled={busy}
+                  >
+                    <Text style={styles.ghostBtnText}>Change PC</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {error ? (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle-outline" size={15} color="#FCA5A5" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
+          </ScrollView>
         </SafeAreaView>
       </View>
     </Modal>
@@ -318,7 +515,7 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
     borderColor: 'rgba(56, 189, 248, 0.25)',
-    maxHeight: '90%',
+    maxHeight: '92%',
   },
   head: {
     flexDirection: 'row',
@@ -331,6 +528,26 @@ const styles = StyleSheet.create({
   title: { color: '#E2E8F0', fontSize: 15, fontWeight: '900' },
   subtitle: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
   body: { gap: 4 },
+  qrScanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#38BDF8',
+  },
+  qrScanBtnText: { color: '#0B1220', fontSize: 13, fontWeight: '900' },
+  orDivider: {
+    color: '#64748B',
+    fontSize: 11,
+    textAlign: 'center',
+    marginVertical: 10,
+    fontWeight: '700',
+  },
+  scannerBox: { gap: 10, alignItems: 'center' },
+  camera: { width: '100%', height: 260, borderRadius: 14, overflow: 'hidden' },
+  scannerHint: { color: '#94A3B8', fontSize: 11.5, textAlign: 'center' },
   label: { color: '#7DD3FC', fontSize: 11, fontWeight: '800', marginBottom: 6 },
   input: {
     borderWidth: 1,
@@ -365,8 +582,21 @@ const styles = StyleSheet.create({
   connectedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   connectedName: { color: '#A7F3D0', fontSize: 13, fontWeight: '800', flex: 1 },
   connectedMeta: { color: '#94A3B8', fontSize: 10.5, lineHeight: 15 },
-  autoText: { color: '#7DD3FC', fontSize: 10.5, fontWeight: '700', marginTop: 4 },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
+  scopeRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  scopeChip: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.25)',
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    alignItems: 'center',
+  },
+  scopeChipActive: { backgroundColor: 'rgba(56, 189, 248, 0.16)', borderColor: '#38BDF8' },
+  scopeText: { color: '#94A3B8', fontSize: 11.5, fontWeight: '700' },
+  scopeTextActive: { color: '#7DD3FC' },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
   summaryText: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
   progressBox: { marginTop: 12, gap: 6 },
   progressHead: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
@@ -390,16 +620,32 @@ const styles = StyleSheet.create({
   },
   resultTitle: { color: '#E0F2FE', fontSize: 12.5, fontWeight: '900' },
   resultText: { color: '#94A3B8', fontSize: 11, marginTop: 3 },
+  prefsBox: {
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: 'rgba(2, 6, 23, 0.45)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.14)',
+  },
+  prefRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  prefLabel: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '600', flex: 1, paddingRight: 8 },
   actions: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   flex1: { flex: 1 },
   ghostBtn: {
-    marginTop: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(56, 189, 248, 0.35)',
   },
+  switchBtn: { marginTop: 14 },
   ghostBtnText: { color: '#7DD3FC', fontSize: 12, fontWeight: '800' },
   errorBox: {
     flexDirection: 'row',

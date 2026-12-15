@@ -1,7 +1,10 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, Tray, Menu } = require('electron');
 const { autoUpdater } = require('electron-updater');
+const { execFile } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const QRCode = require('qrcode');
 const { createBackupServer } = require('./server');
 
 let mainWindow = null;
@@ -12,6 +15,7 @@ let isQuitting = false;
 let trayHintShown = false;
 let updateTimer = null;
 let updatePromptShown = false;
+let lastUpdateStatus = { status: 'idle', message: '' };
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -26,7 +30,14 @@ function generatePairCode() {
 }
 
 function loadConfig() {
-  const next = { receiveDir: defaultReceiveDir(), pairCode: '' };
+  const next = {
+    receiveDir: defaultReceiveDir(),
+    pairCode: '',
+    serverId: '',
+    watermarkEnabled: false,
+    autoStart: true,
+    pairedDevices: [],
+  };
   try {
     const raw = fs.readFileSync(configPath(), 'utf8');
     const parsed = JSON.parse(raw);
@@ -36,10 +47,23 @@ function loadConfig() {
     if (parsed && /^\d{6}$/.test(String(parsed.pairCode || ''))) {
       next.pairCode = String(parsed.pairCode);
     }
+    if (parsed && typeof parsed.serverId === 'string' && parsed.serverId.trim()) {
+      next.serverId = parsed.serverId.trim();
+    }
+    if (parsed && typeof parsed.watermarkEnabled === 'boolean') {
+      next.watermarkEnabled = parsed.watermarkEnabled;
+    }
+    if (parsed && typeof parsed.autoStart === 'boolean') {
+      next.autoStart = parsed.autoStart;
+    }
+    if (parsed && Array.isArray(parsed.pairedDevices)) {
+      next.pairedDevices = parsed.pairedDevices.filter((d) => d && d.id && d.token);
+    }
   } catch {
     // first run or bad config
   }
   if (!next.pairCode) next.pairCode = generatePairCode();
+  if (!next.serverId) next.serverId = crypto.randomUUID();
   saveConfig(next);
   return next;
 }
@@ -49,7 +73,18 @@ function saveConfig(next) {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     fs.writeFileSync(
       configPath(),
-      JSON.stringify({ receiveDir: next.receiveDir, pairCode: next.pairCode }, null, 2),
+      JSON.stringify(
+        {
+          receiveDir: next.receiveDir,
+          pairCode: next.pairCode,
+          serverId: next.serverId,
+          watermarkEnabled: !!next.watermarkEnabled,
+          autoStart: !!next.autoStart,
+          pairedDevices: Array.isArray(next.pairedDevices) ? next.pairedDevices : [],
+        },
+        null,
+        2
+      ),
       'utf8'
     );
   } catch {
@@ -57,9 +92,37 @@ function saveConfig(next) {
   }
 }
 
+function applyAutoStartSetting(enabled) {
+  if (!app.isPackaged) return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: !!enabled,
+      args: ['--hidden'],
+    });
+  } catch {
+    // ignore on unsupported platforms
+  }
+}
+
+function enrichState(raw) {
+  return {
+    ...(raw || {}),
+    autoStart: !!config?.autoStart,
+    isPackaged: app.isPackaged,
+    updateStatus: lastUpdateStatus,
+  };
+}
+
 function sendState(state) {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('state', state);
+    mainWindow.webContents.send('state', enrichState(state));
+  }
+}
+
+function sendUpdateStatus(next) {
+  lastUpdateStatus = next;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update-status', next);
   }
 }
 
@@ -67,9 +130,16 @@ async function startServer() {
   backupServer = createBackupServer({
     receiveDir: config.receiveDir,
     pairCode: config.pairCode,
+    serverId: config.serverId,
+    watermarkEnabled: config.watermarkEnabled,
+    pairedDevices: config.pairedDevices,
     port: 47800,
     version: app.getVersion(),
     onUpdate: sendState,
+    onPairedDevicesChange: (devices) => {
+      config.pairedDevices = devices;
+      saveConfig(config);
+    },
   });
   await backupServer.start();
 }
@@ -91,6 +161,12 @@ function createTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Open PC Claude Backup', click: showMainWindow },
+      {
+        label: 'Open Backup Folder',
+        click: () => {
+          if (config?.receiveDir) shell.openPath(config.receiveDir);
+        },
+      },
       { type: 'separator' },
       {
         label: 'Quit PC Claude Backup',
@@ -131,13 +207,31 @@ function promptToInstallUpdate() {
 }
 
 function setupAutoUpdater() {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged) {
+    sendUpdateStatus({ status: 'dev', message: 'Updates run in packaged installer builds.' });
+    return;
+  }
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => {
+    sendUpdateStatus({ status: 'checking', message: 'Checking for updates...' });
+  });
+  autoUpdater.on('update-available', (info) => {
+    sendUpdateStatus({ status: 'available', message: `Downloading v${info?.version || ''}...` });
+  });
+  autoUpdater.on('update-not-available', () => {
+    sendUpdateStatus({ status: 'latest', message: 'You are on the latest version.' });
+  });
+  autoUpdater.on('download-progress', (p) => {
+    const pct = Math.round(Number(p?.percent) || 0);
+    sendUpdateStatus({ status: 'downloading', message: `Downloading update (${pct}%)...`, percent: pct });
+  });
   autoUpdater.on('error', (err) => {
     console.error('Auto update error:', err?.message || err);
+    sendUpdateStatus({ status: 'error', message: 'Could not check for updates right now.' });
   });
   autoUpdater.on('update-downloaded', () => {
+    sendUpdateStatus({ status: 'ready', message: 'Update downloaded. Restart to install.' });
     promptToInstallUpdate();
   });
 
@@ -150,14 +244,25 @@ function setupAutoUpdater() {
   setTimeout(check, 5000);
 }
 
+function resolveInsideReceiveDir(relPath) {
+  if (!config?.receiveDir || !relPath) return null;
+  const root = path.resolve(config.receiveDir);
+  const target = path.resolve(root, ...String(relPath).replace(/^\/+/, '').split('/'));
+  const rel = path.relative(root, target);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return target;
+}
+
 function createWindow() {
+  const iconPath = path.join(__dirname, 'assets', 'icon.ico');
   mainWindow = new BrowserWindow({
-    width: 900,
-    height: 680,
-    minWidth: 760,
-    minHeight: 560,
-    backgroundColor: '#0B1220',
+    width: 980,
+    height: 740,
+    minWidth: 780,
+    minHeight: 580,
+    backgroundColor: '#030712',
     title: 'PC Claude Backup',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -168,7 +273,6 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.on('close', (event) => {
     if (isQuitting) return;
-    // Keep the server alive so phone backup continues in the background.
     event.preventDefault();
     mainWindow.hide();
     if (process.platform === 'win32' && tray && !trayHintShown) {
@@ -193,12 +297,38 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    ipcMain.handle('get-state', () => backupServer?.getState() || { running: false });
+    ipcMain.handle('get-state', async () => {
+      if (!backupServer) return enrichState({ running: false });
+      await backupServer.refreshDiskStats().catch(() => {});
+      return enrichState(backupServer.getState());
+    });
+
+    ipcMain.handle('get-qr', async () => {
+      if (!backupServer) return { ok: false };
+      const st = backupServer.getState();
+      const primaryUrl = st.addresses?.[0]?.url || st.hostUrl || '';
+      if (!primaryUrl) return { ok: false, error: 'No Wi-Fi address found.' };
+      const payload = JSON.stringify({
+        app: st.app,
+        serverId: st.serverId,
+        url: primaryUrl,
+        hostUrl: st.hostUrl || '',
+        code: st.pairCode,
+      });
+      const dataUrl = await QRCode.toDataURL(payload, {
+        width: 240,
+        margin: 1,
+        color: { dark: '#0B1220', light: '#FFFFFF' },
+      });
+      return { ok: true, dataUrl, primaryUrl };
+    });
+
     ipcMain.handle('open-folder', async () => {
       if (!config?.receiveDir) return { ok: false };
       const err = await shell.openPath(config.receiveDir);
       return { ok: !err, error: err || '' };
     });
+
     ipcMain.handle('choose-folder', async () => {
       if (!backupServer) return { ok: false, error: 'Server is not ready.' };
       const res = await dialog.showOpenDialog(mainWindow, {
@@ -207,24 +337,108 @@ if (!gotLock) {
         properties: ['openDirectory', 'createDirectory'],
       });
       if (res.canceled || !res.filePaths || !res.filePaths[0]) {
-        return { ok: false, canceled: true, state: backupServer.getState() };
+        return { ok: false, canceled: true, state: enrichState(backupServer.getState()) };
       }
       try {
         config.receiveDir = res.filePaths[0];
         saveConfig(config);
         const state = await backupServer.setReceiveDir(config.receiveDir);
         sendState(state);
-        return { ok: true, state };
+        return { ok: true, state: enrichState(state) };
       } catch (err) {
         return { ok: false, error: err?.message || 'Folder could not be changed.' };
       }
     });
+
+    ipcMain.handle('regenerate-code', () => {
+      if (!backupServer) return { ok: false };
+      const nextCode = generatePairCode();
+      config.pairCode = nextCode;
+      saveConfig(config);
+      const state = backupServer.setPairCode(nextCode);
+      sendState(state);
+      return { ok: true, state: enrichState(state) };
+    });
+
+    ipcMain.handle('set-watermark', (_event, enabled) => {
+      if (!backupServer) return { ok: false };
+      config.watermarkEnabled = !!enabled;
+      saveConfig(config);
+      const state = backupServer.setWatermarkEnabled(config.watermarkEnabled);
+      sendState(state);
+      return { ok: true, state: enrichState(state) };
+    });
+
+    ipcMain.handle('set-auto-start', (_event, enabled) => {
+      config.autoStart = !!enabled;
+      saveConfig(config);
+      applyAutoStartSetting(config.autoStart);
+      const state = backupServer ? backupServer.getState() : { running: false };
+      sendState(state);
+      return { ok: true, state: enrichState(state) };
+    });
+
+    ipcMain.handle('revoke-device', (_event, deviceId) => {
+      if (!backupServer) return { ok: false };
+      const state = backupServer.revokeDevice(deviceId);
+      sendState(state);
+      return { ok: true, state: enrichState(state) };
+    });
+
+    ipcMain.handle('list-files', (_event, query) => {
+      if (!backupServer) return { total: 0, files: [] };
+      return backupServer.listFilesLocal(query || {});
+    });
+
+    ipcMain.handle('open-file', async (_event, relPath) => {
+      const target = resolveInsideReceiveDir(relPath);
+      if (!target || !fs.existsSync(target)) return { ok: false, error: 'File not found.' };
+      const err = await shell.openPath(target);
+      return { ok: !err, error: err || '' };
+    });
+
+    ipcMain.handle('show-in-folder', (_event, relPath) => {
+      const target = resolveInsideReceiveDir(relPath);
+      if (!target || !fs.existsSync(target)) return { ok: false, error: 'File not found.' };
+      shell.showItemInFolder(target);
+      return { ok: true };
+    });
+
+    ipcMain.handle('check-updates', async () => {
+      if (!app.isPackaged) {
+        return { ok: false, message: 'Auto-update runs in the installed Windows app.' };
+      }
+      try {
+        await autoUpdater.checkForUpdates();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Update check failed.' };
+      }
+    });
+
+    ipcMain.handle('allow-firewall', async () => {
+      if (process.platform !== 'win32') return { ok: false, error: 'Windows only.' };
+      const port = backupServer?.getState()?.port || 47800;
+      const cmd = `netsh advfirewall firewall delete rule name="PC Claude Backup" >$null 2>&1; netsh advfirewall firewall add rule name="PC Claude Backup" dir=in action=allow protocol=TCP localport=${Number(port)}`;
+      return new Promise((resolve) => {
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-Command', `Start-Process cmd -Verb RunAs -Wait -ArgumentList '/c ${cmd.replace(/'/g, "''")}'`],
+          (err) => {
+            if (err) resolve({ ok: false, error: 'Firewall permission was cancelled or failed.' });
+            else resolve({ ok: true });
+          }
+        );
+      });
+    });
+
     ipcMain.handle('copy-text', (_event, text) => {
       clipboard.writeText(String(text || ''));
       return true;
     });
 
     config = loadConfig();
+    applyAutoStartSetting(config.autoStart);
     try {
       await startServer();
     } catch (err) {
@@ -235,7 +449,10 @@ if (!gotLock) {
       );
     }
     createTray();
-    createWindow();
+    const startHidden = process.argv.includes('--hidden');
+    if (!startHidden) {
+      createWindow();
+    }
     setupAutoUpdater();
 
     app.on('activate', () => {
