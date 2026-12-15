@@ -116,6 +116,10 @@ After the first successful connect, the phone remembers the PC. When the app
 opens again, new files upload automatically to the PC. You can still tap
 **Backup** any time to run a manual backup.
 
+Closing the desktop window does not stop the backup server. The app stays in
+the PC tray, and the phone backup continues. Open the tray icon to show the
+window again. Use **Quit PC Claude Backup** in the tray menu to stop the server.
+
 ### Test the desktop server
 ```bash
 cd desktop

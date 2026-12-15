@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, Tray, Menu } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { createBackupServer } = require('./server');
@@ -6,6 +6,9 @@ const { createBackupServer } = require('./server');
 let mainWindow = null;
 let backupServer = null;
 let receiveDir = '';
+let tray = null;
+let isQuitting = false;
+let trayHintShown = false;
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -54,6 +57,37 @@ async function startServer() {
   await backupServer.start();
 }
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray() {
+  if (tray) return;
+  tray = new Tray(path.join(__dirname, 'assets', 'tray.png'));
+  tray.setToolTip('PC Claude Backup - running in background');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open PC Claude Backup', click: showMainWindow },
+      { type: 'separator' },
+      {
+        label: 'Quit PC Claude Backup',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ])
+  );
+  tray.on('click', showMainWindow);
+  tray.on('double-click', showMainWindow);
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 900,
@@ -70,6 +104,19 @@ function createWindow() {
     },
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return;
+    // Keep the server alive so phone backup continues in the background.
+    event.preventDefault();
+    mainWindow.hide();
+    if (process.platform === 'win32' && tray && !trayHintShown) {
+      trayHintShown = true;
+      tray.displayBalloon({
+        title: 'PC Claude Backup is still running',
+        content: 'Phone backup continues. Open the tray icon to show the app again.',
+      });
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -80,10 +127,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showMainWindow();
   });
 
   app.whenReady().then(async () => {
@@ -123,18 +167,20 @@ if (!gotLock) {
     } catch (err) {
       console.error('Backup server failed to start:', err);
     }
+    createTray();
     createWindow();
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      showMainWindow();
     });
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // The tray icon keeps the app and backup server alive until Quit.
   });
 
   app.on('before-quit', () => {
+    isQuitting = true;
     if (backupServer) backupServer.stop().catch(() => {});
   });
 }

@@ -11,6 +11,62 @@ const CACHE_FOLDER = `${FileSystem.cacheDirectory || ''}pc-backup/`;
 const CONNECTION_KEY = '@pc_backup_connection_v1';
 const DONE_KEY = '@pc_backup_done_v1';
 const MAX_DONE = 5000;
+const CONNECT_TIMEOUT_MS = 6000;
+const MIN_UPLOAD_TIMEOUT_MS = 20000;
+const UPLOAD_RATE_BYTES_PER_SEC = 256 * 1024;
+
+function cancelledError() {
+  const err = new Error('Backup cancelled.');
+  err.name = 'AbortError';
+  err.cancelled = true;
+  return err;
+}
+
+function networkError(message, cause) {
+  const err = new Error(message);
+  err.network = true;
+  if (cause) err.cause = cause;
+  return err;
+}
+
+function runUploadWithGuard(promise, { signal, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      promise.catch(() => {});
+      reject(cancelledError());
+      return;
+    }
+    let settled = false;
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener?.('abort', onAbort);
+    };
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const onAbort = () => finish(reject, cancelledError());
+
+    timer = setTimeout(() => {
+      finish(reject, networkError('PC is not answering. Backup stopped.'));
+    }, timeoutMs);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+
+    promise.then(
+      (value) => finish(resolve, value),
+      (err) => {
+        if (signal?.aborted) {
+          finish(reject, cancelledError());
+        } else {
+          finish(reject, networkError('PC connection lost. Backup stopped.', err));
+        }
+      }
+    );
+  });
+}
 
 export function normalizeServerUrl(input) {
   let value = String(input || '').trim();
@@ -102,17 +158,34 @@ export function getDeviceName() {
   return 'Phone';
 }
 
-export async function connectDesktop(url, pairCode) {
+export async function connectDesktop(url, pairCode, { signal, timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
   const cleanUrl = normalizeServerUrl(url);
   if (!cleanUrl) throw new Error('Enter the PC address shown in the desktop app.');
+  if (signal?.aborted) throw cancelledError();
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener?.('abort', onAbort, { once: true });
+
   let res;
   try {
     res = await fetch(`${cleanUrl}/api/info`, {
       method: 'GET',
       headers: { 'x-pair-code': String(pairCode || '').trim() },
+      signal: controller.signal,
     });
   } catch {
+    if (signal?.aborted) throw cancelledError();
+    if (timedOut) throw new Error('PC is not answering. Check that PC Claude Backup is open.');
     throw new Error('PC not found. Check Wi-Fi and the address.');
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onAbort);
   }
   if (res.status === 401) throw new Error('Pair code is wrong.');
   if (!res.ok) throw new Error('PC app did not answer.');
@@ -140,8 +213,13 @@ async function localUploadUri(item) {
   return { uri: dest, temp: true };
 }
 
-export async function uploadItem(url, pairCode, item, deviceName) {
+export async function uploadItem(url, pairCode, item, deviceName, { signal } = {}) {
+  if (signal?.aborted) throw cancelledError();
   const local = await localUploadUri(item);
+  if (signal?.aborted) {
+    if (local.temp) FileSystem.deleteAsync(local.uri, { idempotent: true }).catch(() => {});
+    throw cancelledError();
+  }
   try {
     const params = new URLSearchParams({
       name: String(item?.name || 'file'),
@@ -151,14 +229,22 @@ export async function uploadItem(url, pairCode, item, deviceName) {
       modified: String(item?.modified || 0),
     });
     const target = `${url}/api/upload?${params.toString()}`;
-    const res = await FileSystem.uploadAsync(target, local.uri, {
-      httpMethod: 'POST',
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'x-pair-code': String(pairCode || ''),
-      },
-    });
+    const sizeBytes = Number(item?.size) || 0;
+    const timeoutMs = Math.max(
+      MIN_UPLOAD_TIMEOUT_MS,
+      Math.ceil((sizeBytes / UPLOAD_RATE_BYTES_PER_SEC) * 1000) + 10000
+    );
+    const res = await runUploadWithGuard(
+      FileSystem.uploadAsync(target, local.uri, {
+        httpMethod: 'POST',
+        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-pair-code': String(pairCode || ''),
+        },
+      }),
+      { signal, timeoutMs }
+    );
     if (!res || res.status < 200 || res.status >= 300) {
       let message = `Upload failed (${res?.status || 'network'}).`;
       try {
@@ -181,34 +267,45 @@ export async function uploadItem(url, pairCode, item, deviceName) {
   }
 }
 
-export async function backupItems({ url, pairCode, items, deviceName, onProgress, onItemDone } = {}) {
+export async function backupItems({ url, pairCode, items, deviceName, onProgress, onItemDone, signal } = {}) {
   const list = Array.isArray(items) ? items : [];
   const device = deviceName || getDeviceName();
   let uploaded = 0;
   let skipped = 0;
   let failed = 0;
   let lastError = '';
+  let cancelled = false;
 
   for (let i = 0; i < list.length; i += 1) {
+    if (signal?.aborted) {
+      cancelled = true;
+      break;
+    }
     const item = list[i];
     if (typeof onProgress === 'function') {
       onProgress({ current: i, total: list.length, item, uploaded, skipped, failed });
     }
     try {
-      const res = await uploadItem(url, pairCode, item, device);
+      const res = await uploadItem(url, pairCode, item, device, { signal });
       if (res && res.skipped) skipped += 1;
       else uploaded += 1;
       if (typeof onItemDone === 'function') onItemDone(item);
     } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        cancelled = true;
+        break;
+      }
       failed += 1;
       lastError = err?.message || 'Upload failed.';
+      // If the PC is gone, do not wait on every remaining file.
+      if (err?.network) break;
     }
   }
 
-  if (typeof onProgress === 'function') {
+  if (!cancelled && typeof onProgress === 'function') {
     onProgress({ current: list.length, total: list.length, item: null, uploaded, skipped, failed });
   }
-  return { total: list.length, uploaded, skipped, failed, lastError };
+  return { total: list.length, uploaded, skipped, failed, lastError, cancelled };
 }
 
 // Auto backup: upload only files that are not marked as backed up for this PC folder.

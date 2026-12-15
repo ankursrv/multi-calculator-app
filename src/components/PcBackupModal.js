@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -31,6 +31,9 @@ export default function PcBackupModal({ visible, items, onClose }) {
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
+  const abortRef = useRef(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const list = useMemo(() => (Array.isArray(items) ? items : []), [items]);
   const totalBytes = useMemo(
@@ -45,7 +48,10 @@ export default function PcBackupModal({ visible, items, onClose }) {
   };
 
   const handleClose = () => {
-    if (busy) return;
+    // Close and cancel even while an upload is running.
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
     resetTransient();
     setInfo(null);
     setCode('');
@@ -63,27 +69,39 @@ export default function PcBackupModal({ visible, items, onClose }) {
       setError('Enter the 6 digit pair code.');
       return;
     }
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
     setBusy(true);
     try {
-      const res = await connectDesktop(cleanUrl, code.trim());
+      const res = await connectDesktop(cleanUrl, code.trim(), { signal: controller.signal });
+      if (controller.signal.aborted) return;
       await saveConnection(res);
+      if (controller.signal.aborted) return;
       setUrl(cleanUrl);
       setInfo(res);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setInfo(null);
       setError(err?.message || 'PC not found.');
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
   const onBackup = async () => {
-    if (!info) return;
+    if (!info || busy) return;
     if (!list.length) {
       setError('No files to back up.');
       return;
     }
     resetTransient();
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
     setBusy(true);
     setProgress({ current: 0, total: list.length, uploaded: 0, skipped: 0, failed: 0 });
     try {
@@ -93,18 +111,24 @@ export default function PcBackupModal({ visible, items, onClose }) {
         pairCode: info.pairCode,
         items: list,
         deviceName: getDeviceName(),
+        signal: controller.signal,
         onProgress: (p) => setProgress(p),
         onItemDone: (item) => {
           done[itemSignature(item, info)] = Date.now();
         },
       });
       await saveDoneMap(done);
+      if (controller.signal.aborted) return;
       setResult(res);
       if (res.failed > 0 && res.lastError) setError(res.lastError);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err?.message || 'Backup failed.');
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -122,7 +146,7 @@ export default function PcBackupModal({ visible, items, onClose }) {
                 <Text style={styles.subtitle}>Send files to your PC over Wi-Fi</Text>
               </View>
             </View>
-            <TouchableOpacity onPress={handleClose} hitSlop={HIT_SLOP} activeOpacity={0.8} disabled={busy}>
+            <TouchableOpacity onPress={handleClose} hitSlop={HIT_SLOP} activeOpacity={0.8}>
               <Ionicons name="close" size={22} color="#E2E8F0" />
             </TouchableOpacity>
           </View>
