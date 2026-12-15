@@ -1,13 +1,15 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Sends phone files to the PC Claude Backup desktop app on the same Wi-Fi.
 // The desktop app listens on port 47800 and accepts raw binary uploads.
 
 export const DEFAULT_PORT = 47800;
-const CACHE_FOLDER = `${FileSystem.cacheDirectory || ''}pc-backup/`;
+const CACHE_BASE = FileSystem.cacheDirectory || '';
+const CACHE_FOLDER = `${CACHE_BASE}pc-backup/`;
 const CONNECTION_KEY = '@pc_backup_connection_v1';
 const DONE_KEY = '@pc_backup_done_v1';
 const MAX_DONE = 5000;
@@ -51,7 +53,9 @@ function runUploadWithGuard(promise, { signal, timeoutMs }) {
     const onAbort = () => finish(reject, cancelledError());
 
     timer = setTimeout(() => {
-      finish(reject, networkError('PC is not answering. Backup stopped.'));
+      const err = networkError('PC is not answering. Backup stopped.');
+      err.timedOut = true;
+      finish(reject, err);
     }, timeoutMs);
     signal?.addEventListener?.('abort', onAbort, { once: true });
 
@@ -61,7 +65,7 @@ function runUploadWithGuard(promise, { signal, timeoutMs }) {
         if (signal?.aborted) {
           finish(reject, cancelledError());
         } else {
-          finish(reject, networkError('PC connection lost. Backup stopped.', err));
+          finish(reject, networkError('PC connection lost. Keep PC Claude Backup open and try again.', err));
         }
       }
     );
@@ -204,16 +208,49 @@ export async function connectDesktop(url, pairCode, { signal, timeoutMs = CONNEC
   return { ...info, url: cleanUrl, pairCode: String(pairCode || '').trim() };
 }
 
+function localFileError(message, cause) {
+  const err = new Error(message);
+  err.local = true;
+  if (cause) err.cause = cause;
+  return err;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function localUploadUri(item) {
-  const uri = String(item?.uri || '');
-  if (!uri) throw new Error('File has no path.');
-  if (!uri.startsWith('content://') && !uri.startsWith('ph://')) return { uri, temp: false };
+  let uri = String(item?.uri || '');
+  if (!uri) throw localFileError('File has no path.');
+
+  // Android media assets give a file:// storage path. Scoped storage can block
+  // that path, so ask MediaStore for the readable content:// URI first.
+  if (Platform.OS === 'android' && item?.source === 'media' && item?.id) {
+    try {
+      const contentUri = await MediaLibrary.getAssetContentUriAsync(String(item.id));
+      if (contentUri) uri = contentUri;
+    } catch {
+      // fall back to the URI we already have
+    }
+  }
+
+  if (uri.startsWith('file://') && CACHE_BASE && uri.startsWith(CACHE_BASE)) {
+    return { uri, temp: false, size: 0 };
+  }
+
+  const needsCopy = uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('file://');
+  if (!needsCopy) return { uri, temp: false, size: 0 };
 
   await FileSystem.makeDirectoryAsync(CACHE_FOLDER, { intermediates: true }).catch(() => {});
   const safeName = String(item?.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
   const dest = `${CACHE_FOLDER}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
-  await FileSystem.copyAsync({ from: uri, to: dest });
-  return { uri: dest, temp: true };
+  try {
+    await FileSystem.copyAsync({ from: uri, to: dest });
+  } catch (err) {
+    if (uri.startsWith('file://')) return { uri, temp: false, size: 0 };
+    throw localFileError('This file could not be read from the phone.', err);
+  }
+  return { uri: dest, temp: true, size: 0 };
 }
 
 export async function uploadItem(url, pairCode, item, deviceName, { signal } = {}) {
@@ -224,6 +261,18 @@ export async function uploadItem(url, pairCode, item, deviceName, { signal } = {
     throw cancelledError();
   }
   try {
+    let localSize = Number(item?.size) || 0;
+    try {
+      const info = await FileSystem.getInfoAsync(local.uri);
+      if (!info || !info.exists) {
+        throw localFileError('This file could not be read from the phone.');
+      }
+      if (!localSize && info.size) localSize = Number(info.size) || 0;
+    } catch (err) {
+      if (err?.local) throw err;
+      // getInfoAsync can fail on some file URIs. Upload still tries.
+    }
+
     const params = new URLSearchParams({
       name: String(item?.name || 'file'),
       category: String(item?.category || 'other'),
@@ -232,22 +281,40 @@ export async function uploadItem(url, pairCode, item, deviceName, { signal } = {
       modified: String(item?.modified || 0),
     });
     const target = `${url}/api/upload?${params.toString()}`;
-    const sizeBytes = Number(item?.size) || 0;
+    const sizeBytes = localSize;
     const timeoutMs = Math.max(
       MIN_UPLOAD_TIMEOUT_MS,
       Math.ceil((sizeBytes / UPLOAD_RATE_BYTES_PER_SEC) * 1000) + 10000
     );
-    const res = await runUploadWithGuard(
-      FileSystem.uploadAsync(target, local.uri, {
-        httpMethod: 'POST',
-        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'x-pair-code': String(pairCode || ''),
-        },
-      }),
-      { signal, timeoutMs }
-    );
+
+    let res = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (signal?.aborted) throw cancelledError();
+      try {
+        res = await runUploadWithGuard(
+          FileSystem.uploadAsync(target, local.uri, {
+            httpMethod: 'POST',
+            uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'x-pair-code': String(pairCode || ''),
+            },
+          }),
+          { signal, timeoutMs }
+        );
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (signal?.aborted || err?.name === 'AbortError' || err?.timedOut) throw err;
+        if (attempt === 0) {
+          console.warn('Upload attempt failed, retrying:', err?.cause?.message || err?.message);
+          await delay(700);
+        }
+      }
+    }
+    if (lastErr) throw lastErr;
     if (!res || res.status < 200 || res.status >= 300) {
       let message = `Upload failed (${res?.status || 'network'}).`;
       try {

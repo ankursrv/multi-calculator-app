@@ -105,16 +105,32 @@ export default function PcBackupModal({ visible, items, onClose }) {
     setBusy(true);
     setProgress({ current: 0, total: list.length, uploaded: 0, skipped: 0, failed: 0 });
     try {
+      // Check the PC again before uploading. The address can change after a
+      // router or PC restart, and the PC app may have been closed.
+      let live;
+      try {
+        live = await connectDesktop(info.url, info.pairCode, { signal: controller.signal });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setProgress(null);
+        setError(err?.message || 'PC is not answering.');
+        return;
+      }
+      if (controller.signal.aborted) return;
+      await saveConnection(live);
+      if (controller.signal.aborted) return;
+      setInfo(live);
+
       const done = await loadDoneMap();
       const res = await backupItems({
-        url: info.url,
-        pairCode: info.pairCode,
+        url: live.url,
+        pairCode: live.pairCode,
         items: list,
         deviceName: getDeviceName(),
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
         onItemDone: (item) => {
-          done[itemSignature(item, info)] = Date.now();
+          done[itemSignature(item, live)] = Date.now();
         },
       });
       await saveDoneMap(done);
