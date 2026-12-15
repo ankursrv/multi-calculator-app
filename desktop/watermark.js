@@ -3,7 +3,7 @@ const path = require('path');
 const sharp = require('sharp');
 const { PDFDocument, degrees } = require('pdf-lib');
 
-// Adds a "Claude Backup" watermark (icon + text) to images and PDFs that the
+// Adds a "Cloud Backup" watermark (icon + text) to images and PDFs that the
 // phone sends to the PC. Other file types stay unchanged so they never break.
 
 const WATERMARK_PATH = path.join(__dirname, 'assets', 'watermark.png');

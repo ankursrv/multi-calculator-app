@@ -698,7 +698,7 @@ export default function PhoneStorageScreen({ onBack }) {
   if (!supported()) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title="PC Claude Storage" subtitle="Phone ki files" icon="folder-multiple" theme="blue" onBack={onBack} />
+        <ScreenHeader title="PC Cloud Storage" subtitle="Phone ki files" icon="folder-multiple" theme="blue" onBack={onBack} />
         <View style={styles.centerBox}>
           <MaterialCommunityIcons name="cellphone-off" size={42} color="#475569" />
           <Text style={styles.centerTitle}>Sirf phone par</Text>
@@ -713,7 +713,7 @@ export default function PhoneStorageScreen({ onBack }) {
   return (
     <View style={styles.container}>
       <ScreenHeader
-        title="PC Claude Storage"
+        title="PC Cloud Storage"
         subtitle={savedConn ? `${syncedCount}/${allItems.length} synced to PC` : 'Photos · Videos · Docs · PDF'}
         icon="folder-multiple"
         theme="blue"
@@ -772,7 +772,7 @@ export default function PhoneStorageScreen({ onBack }) {
                 ? 'All files backed up · Tap to manage'
                 : `${pendingCount} files waiting · ${pcStatus.url}`
               : pcStatus.state === 'offline'
-                ? 'Open PC Claude Backup on your PC.'
+                ? 'Open PC Cloud Backup on your PC.'
                 : pcStatus.state === 'checking'
                   ? 'Looking for your saved PC...'
                   : 'Scan QR or enter PC address to start.'}

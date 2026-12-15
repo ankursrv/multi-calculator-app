@@ -22,7 +22,7 @@ function configPath() {
 }
 
 function defaultReceiveDir() {
-  return path.join(app.getPath('documents'), 'PC Claude Backup');
+  return path.join(app.getPath('documents'), 'PC Cloud Backup');
 }
 
 function generatePairCode() {
@@ -157,10 +157,10 @@ function showMainWindow() {
 function createTray() {
   if (tray) return;
   tray = new Tray(path.join(__dirname, 'assets', 'tray.png'));
-  tray.setToolTip('PC Claude Backup - running in background');
+  tray.setToolTip('PC Cloud Backup - running in background');
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open PC Claude Backup', click: showMainWindow },
+      { label: 'Open PC Cloud Backup', click: showMainWindow },
       {
         label: 'Open Backup Folder',
         click: () => {
@@ -169,7 +169,7 @@ function createTray() {
       },
       { type: 'separator' },
       {
-        label: 'Quit PC Claude Backup',
+        label: 'Quit PC Cloud Backup',
         click: () => {
           isQuitting = true;
           app.quit();
@@ -187,9 +187,9 @@ function promptToInstallUpdate() {
   showMainWindow();
   const options = {
     type: 'info',
-    title: 'PC Claude Backup update',
+    title: 'PC Cloud Backup update',
     message: 'A new version is ready to install.',
-    detail: 'Restart PC Claude Backup now to install the update. If you choose Later, it installs when you quit the app.',
+    detail: 'Restart PC Cloud Backup now to install the update. If you choose Later, it installs when you quit the app.',
     buttons: ['Restart and install', 'Later'],
     defaultId: 0,
     cancelId: 1,
@@ -261,7 +261,7 @@ function createWindow() {
     minWidth: 780,
     minHeight: 580,
     backgroundColor: '#030712',
-    title: 'PC Claude Backup',
+    title: 'PC Cloud Backup',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
@@ -278,7 +278,7 @@ function createWindow() {
     if (process.platform === 'win32' && tray && !trayHintShown) {
       trayHintShown = true;
       tray.displayBalloon({
-        title: 'PC Claude Backup is still running',
+        title: 'PC Cloud Backup is still running',
         content: 'Phone backup continues. Open the tray icon to show the app again.',
       });
     }
@@ -419,7 +419,7 @@ if (!gotLock) {
     ipcMain.handle('allow-firewall', async () => {
       if (process.platform !== 'win32') return { ok: false, error: 'Windows only.' };
       const port = backupServer?.getState()?.port || 47800;
-      const cmd = `netsh advfirewall firewall delete rule name="PC Claude Backup" >$null 2>&1; netsh advfirewall firewall add rule name="PC Claude Backup" dir=in action=allow protocol=TCP localport=${Number(port)}`;
+      const cmd = `netsh advfirewall firewall delete rule name="PC Cloud Backup" >$null 2>&1; netsh advfirewall firewall add rule name="PC Cloud Backup" dir=in action=allow protocol=TCP localport=${Number(port)}`;
       return new Promise((resolve) => {
         execFile(
           'powershell.exe',
@@ -444,8 +444,8 @@ if (!gotLock) {
     } catch (err) {
       console.error('Backup server failed to start:', err);
       dialog.showErrorBox(
-        'PC Claude Backup',
-        'The backup server could not start. Close other apps using port 47800 and open PC Claude Backup again.'
+        'PC Cloud Backup',
+        'The backup server could not start. Close other apps using port 47800 and open PC Cloud Backup again.'
       );
     }
     createTray();

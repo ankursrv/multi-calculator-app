@@ -1,7 +1,7 @@
 {
-  "name": "pc-claude-backup",
+  "name": "pc-cloud-backup",
   "version": "0.1.4",
-  "description": "PC Claude Backup - phone files backup to this PC.",
+  "description": "PC Cloud Backup - phone files backup to this PC.",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -15,9 +15,9 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "com.multicalc.pcclaudebackup",
-    "productName": "PC Claude Backup",
-    "artifactName": "PC-Claude-Backup-Setup-${version}.${ext}",
+    "appId": "com.multicalc.pccloudbackup",
+    "productName": "PC Cloud Backup",
+    "artifactName": "PC-Cloud-Backup-Setup-${version}.${ext}",
     "files": [
       "main.js",
       "preload.js",
@@ -52,7 +52,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "PC Claude Backup",
+      "shortcutName": "PC Cloud Backup",
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico"
     },

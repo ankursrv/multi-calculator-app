@@ -4,7 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Sends phone files to (and browses files from) the PC Claude Backup desktop app on the same Wi-Fi.
+// Sends phone files to (and browses files from) the PC Cloud Backup desktop app on the same Wi-Fi.
 
 export const DEFAULT_PORT = 47800;
 const CACHE_BASE = FileSystem.cacheDirectory || '';
@@ -257,8 +257,8 @@ export async function pairDesktop(url, pairCode, { hostUrl = '', signal, timeout
       if (res.status === 401) throw new Error('Pair code is wrong. Check the code shown on the PC app.');
       if (!res.ok) throw new Error('PC app did not answer.');
       const info = await res.json();
-      if (!info || info.app !== 'pc-claude-backup') {
-        throw new Error('This is not the PC Claude Backup app.');
+      if (!info || info.app !== 'pc-cloud-backup') {
+        throw new Error('This is not the PC Cloud Backup app.');
       }
       return {
         ...info,
@@ -276,7 +276,7 @@ export async function pairDesktop(url, pairCode, { hostUrl = '', signal, timeout
 
   if (lastErr?.timedOut) {
     throw new Error(
-      'PC is not answering. Check that PC Claude Backup is open, use the Wi-Fi address shown on the PC, and allow it in Windows Firewall.'
+      'PC is not answering. Check that PC Cloud Backup is open, use the Wi-Fi address shown on the PC, and allow it in Windows Firewall.'
     );
   }
   throw new Error('PC not found. Check Wi-Fi and the address.');
@@ -326,8 +326,8 @@ export async function connectDesktop(connOrUrl, pairCodeOrOpts, maybeOpts) {
       } catch {
         throw new Error('PC app sent a bad answer.');
       }
-      if (!info || info.app !== 'pc-claude-backup') {
-        throw new Error('This is not the PC Claude Backup app.');
+      if (!info || info.app !== 'pc-cloud-backup') {
+        throw new Error('This is not the PC Cloud Backup app.');
       }
       if (conn.serverId && info.serverId && conn.serverId !== info.serverId) {
         continue;
@@ -350,7 +350,7 @@ export async function connectDesktop(connOrUrl, pairCodeOrOpts, maybeOpts) {
 
   if (lastErr?.timedOut) {
     throw new Error(
-      'PC is not answering. Check that PC Claude Backup is open, use the Wi-Fi address shown on the PC, and allow it in Windows Firewall.'
+      'PC is not answering. Check that PC Cloud Backup is open, use the Wi-Fi address shown on the PC, and allow it in Windows Firewall.'
     );
   }
   throw new Error('PC not found. Check Wi-Fi and the address.');
@@ -394,7 +394,7 @@ function runUploadWithGuard(promise, { signal, timeoutMs }) {
           if (/isn't readable|isn't writable|doesn't exist|filenotfound|no such file|permission denied/i.test(msg)) {
             finish(reject, localFileError('This file could not be read from the phone.', err));
           } else {
-            finish(reject, networkError('PC connection lost. Keep PC Claude Backup open and try again.', err));
+            finish(reject, networkError('PC connection lost. Keep PC Cloud Backup open and try again.', err));
           }
         }
       }

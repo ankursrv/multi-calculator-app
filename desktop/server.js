@@ -5,7 +5,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { applyWatermark, WATERMARK_VERSION, isWatermarkable } = require('./watermark');
 
-const APP_ID = 'pc-claude-backup';
+const APP_ID = 'pc-cloud-backup';
 const INDEX_NAME = 'backup-index.json';
 const RECENT_LIMIT = 100;
 const AUTH_WINDOW_MS = 60 * 1000;

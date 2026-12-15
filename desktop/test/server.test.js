@@ -29,7 +29,7 @@ function request(url, options = {}) {
 }
 
 async function main() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-claude-backup-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cloud-backup-'));
   const server = createBackupServer({
     receiveDir: dir,
     port: 48950,
@@ -63,7 +63,7 @@ async function main() {
 
   const info = await request(`${base}/api/info`, { headers: { 'x-device-token': token } });
   assert.strictEqual(info.status, 200, 'info must work with device token');
-  assert.strictEqual(info.json.app, 'pc-claude-backup');
+  assert.strictEqual(info.json.app, 'pc-cloud-backup');
   assert.strictEqual(info.json.serverId, 'test-server-1');
 
   // Upload file using device token
@@ -149,7 +149,7 @@ async function main() {
   assert.strictEqual(afterRevoke.status, 401, 'revoked token must be rejected');
 
   // Folder change
-  const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-claude-backup-next-'));
+  const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cloud-backup-next-'));
   const changed = await server.setReceiveDir(nextDir);
   assert.strictEqual(changed.receiveDir, path.resolve(nextDir));
   const moved = await request(uploadUrl, {

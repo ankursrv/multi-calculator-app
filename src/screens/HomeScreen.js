@@ -429,7 +429,7 @@ export default function HomeScreen({ onSelectScreen }) {
             </LinearGradient>
           </TouchableOpacity>
 
-          {/* PC Claude Storage — phone ki saari files category wise */}
+          {/* PC Cloud Storage — phone ki saari files category wise */}
           <TouchableOpacity
             style={styles.pcStorageCardWrapper}
             onPress={() => onSelectScreen('phonefiles')}
@@ -454,7 +454,7 @@ export default function HomeScreen({ onSelectScreen }) {
               </LinearGradient>
 
               <View style={styles.pcStorageCardBody}>
-                <Text style={styles.pcStorageCardTitle}>PC Claude Storage</Text>
+                <Text style={styles.pcStorageCardTitle}>PC Cloud Storage</Text>
                 <Text style={styles.pcStorageCardDescHindi} numberOfLines={1}>
                   Phone ki saari files — photos, videos, docs, PDF
                 </Text>

@@ -8,7 +8,7 @@ import Svg, {
   Path,
 } from 'react-native-svg';
 
-// Glow for the "PC Claude Storage" home card (indigo + cyan).
+// Glow for the "PC Cloud Storage" home card (indigo + cyan).
 export default function PcStorageCardGlow() {
   return (
     <View style={styles.container} pointerEvents="none">

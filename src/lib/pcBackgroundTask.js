@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { runAutoBackup } from './pcAutoBackup';
 
-export const PC_AUTO_BACKUP_TASK = 'PC_CLAUDE_AUTO_BACKUP_TASK';
+export const PC_AUTO_BACKUP_TASK = 'PC_CLOUD_AUTO_BACKUP_TASK';
 
 let TaskManager = null;
 let BackgroundTask = null;

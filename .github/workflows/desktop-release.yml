@@ -39,6 +39,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "PC Claude Backup ${TAG#desktop-}" --generate-notes
+            gh release create "$TAG" --title "PC Cloud Backup ${TAG#desktop-}" --generate-notes
           fi
-          gh release upload "$TAG" dist/PC-Claude-Backup-Setup-*.exe dist/PC-Claude-Backup-Setup-*.exe.blockmap dist/latest.yml --clobber
+          gh release upload "$TAG" dist/PC-Cloud-Backup-Setup-*.exe dist/PC-Cloud-Backup-Setup-*.exe.blockmap dist/latest.yml --clobber

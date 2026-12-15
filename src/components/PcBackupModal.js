@@ -84,7 +84,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
         } catch {
           if (active) {
             setInfo(saved);
-            setError(`${saved.hostName || 'PC'} is currently offline. Open PC Claude Backup on your PC.`);
+            setError(`${saved.hostName || 'PC'} is currently offline. Open PC Cloud Backup on your PC.`);
           }
         } finally {
           if (active) setCheckingSaved(false);
@@ -195,7 +195,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
     } catch {
       // fall through
     }
-    setError('Invalid QR code. Scan the QR shown in PC Claude Backup.');
+    setError('Invalid QR code. Scan the QR shown in PC Cloud Backup.');
   };
 
   const onBackup = async () => {
@@ -295,7 +295,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                   onBarcodeScanned={onQrScanned}
                 />
                 <Text style={styles.scannerHint}>
-                  Point your camera at the QR code shown in PC Claude Backup.
+                  Point your camera at the QR code shown in PC Cloud Backup.
                 </Text>
                 <TouchableOpacity style={styles.ghostBtn} onPress={() => setScannerOpen(false)} activeOpacity={0.85}>
                   <Text style={styles.ghostBtnText}>Cancel scan</Text>
@@ -354,7 +354,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                 </TouchableOpacity>
 
                 <Text style={styles.hint}>
-                  Open PC Claude Backup on your PC and connect both devices to the same Wi-Fi.
+                  Open PC Cloud Backup on your PC and connect both devices to the same Wi-Fi.
                 </Text>
               </View>
             ) : (
