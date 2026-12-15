@@ -65,7 +65,12 @@ function runUploadWithGuard(promise, { signal, timeoutMs }) {
         if (signal?.aborted) {
           finish(reject, cancelledError());
         } else {
-          finish(reject, networkError('PC connection lost. Keep PC Claude Backup open and try again.', err));
+          const msg = String(err?.message || '');
+          if (/isn't readable|isn't writable|doesn't exist|filenotfound|no such file|permission denied/i.test(msg)) {
+            finish(reject, localFileError('This file could not be read from the phone.', err));
+          } else {
+            finish(reject, networkError('PC connection lost. Keep PC Claude Backup open and try again.', err));
+          }
         }
       }
     );
@@ -234,20 +239,33 @@ async function localUploadUri(item) {
     }
   }
 
-  if (uri.startsWith('file://') && CACHE_BASE && uri.startsWith(CACHE_BASE)) {
+  // Files already copied by us are ready for upload.
+  if (CACHE_FOLDER && uri.startsWith(CACHE_FOLDER)) {
     return { uri, temp: false, size: 0 };
   }
 
   const needsCopy = uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('file://');
   if (!needsCopy) return { uri, temp: false, size: 0 };
 
+  // Always upload from our own cache folder with a simple name. Uploads from
+  // picker and SAF paths then fail less often on Android.
   await FileSystem.makeDirectoryAsync(CACHE_FOLDER, { intermediates: true }).catch(() => {});
   const safeName = String(item?.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
   const dest = `${CACHE_FOLDER}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
   try {
     await FileSystem.copyAsync({ from: uri, to: dest });
+    const copied = await FileSystem.getInfoAsync(dest);
+    if (!copied || !copied.exists) throw new Error('Copied file is missing.');
   } catch (err) {
-    if (uri.startsWith('file://')) return { uri, temp: false, size: 0 };
+    if (uri.startsWith('file://')) {
+      try {
+        const info = await FileSystem.getInfoAsync(uri);
+        if (info && info.exists) return { uri, temp: false, size: 0 };
+      } catch {
+        // fall through to the readable error below
+      }
+    }
+    FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
     throw localFileError('This file could not be read from the phone.', err);
   }
   return { uri: dest, temp: true, size: 0 };

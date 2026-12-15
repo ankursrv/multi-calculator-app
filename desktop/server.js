@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { applyWatermark } = require('./watermark');
 
 const APP_ID = 'pc-claude-backup';
 const INDEX_NAME = 'backup-index.json';
@@ -191,6 +192,14 @@ function createBackupServer({ receiveDir, port = 47800, pairCode, version = '0.1
         return;
       }
 
+      const mark = await applyWatermark(tmp, name);
+      let finalSize = size;
+      try {
+        finalSize = (await fs.promises.stat(tmp)).size;
+      } catch {
+        finalSize = size;
+      }
+
       await fs.promises.rm(dest, { force: true });
       await fs.promises.rename(tmp, dest);
 
@@ -201,10 +210,11 @@ function createBackupServer({ receiveDir, port = 47800, pairCode, version = '0.1
         category,
         sub,
         device,
-        size,
+        size: finalSize,
         sha256,
         modified,
         savedAt,
+        watermarked: !!mark.watermarked,
       };
       activeIndex.files[relPath] = entry;
       activeIndex.recent = [entry, ...activeIndex.recent.filter((item) => item.path !== relPath)].slice(0, RECENT_LIMIT);

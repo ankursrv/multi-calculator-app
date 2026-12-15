@@ -17,11 +17,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { File as ExpoFile } from 'expo-file-system';
+import { WebView } from 'react-native-webview';
 import ScreenHeader from '../components/ScreenHeader';
 import PcBackupModal from '../components/PcBackupModal';
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
+import { connectDesktop, loadConnection, saveConnection } from '../lib/pcBackup';
 import {
   FILE_CATEGORIES,
   supported,
@@ -41,6 +42,8 @@ import {
   filterByCategory,
   isVisual,
   isTextFile,
+  isPdfFile,
+  getReadableUri,
   prettySize,
   formatDate,
 } from '../lib/phoneFiles';
@@ -51,6 +54,74 @@ import {
 // poora phone khud scan karne nahi deta.
 
 const NUM_COLUMNS = 3;
+
+// PDF pages are drawn with PDF.js inside a WebView. The file data is passed as
+// base64 so it works for both cache files and Android SAF files.
+function buildPdfHtml(base64) {
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
+<style>
+  html, body { margin: 0; padding: 0; background: #020617; }
+  #pages { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px; }
+  canvas { width: 100%; height: auto; background: #ffffff; border-radius: 4px; }
+  #msg { color: #94A3B8; font-family: sans-serif; font-size: 14px; padding: 28px 16px; text-align: center; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+<div id="msg">Loading PDF...</div>
+<div id="pages"></div>
+<script>
+(function () {
+  var msg = document.getElementById('msg');
+  if (!window.pdfjsLib) {
+    msg.textContent = 'PDF viewer could not load. Check the internet connection.';
+    return;
+  }
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  } catch (e) {}
+  var raw = '${base64}';
+  function toBytes(b64) {
+    var bin = atob(b64);
+    var len = bin.length;
+    var bytes = new Uint8Array(len);
+    for (var i = 0; i < len; i += 1) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  var pagesEl = document.getElementById('pages');
+  pdfjsLib.getDocument({ data: toBytes(raw) }).promise.then(function (doc) {
+    msg.style.display = 'none';
+    var chain = Promise.resolve();
+    for (var n = 1; n <= doc.numPages; n += 1) {
+      (function (num) {
+        chain = chain.then(function () {
+          return doc.getPage(num).then(function (page) {
+            var base = page.getViewport({ scale: 1 });
+            var dpr = window.devicePixelRatio || 1;
+            var targetWidth = (window.innerWidth - 16) * dpr;
+            var viewport = page.getViewport({ scale: targetWidth / base.width });
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.floor(viewport.width);
+            canvas.height = Math.floor(viewport.height);
+            pagesEl.appendChild(canvas);
+            return page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise;
+          });
+        });
+      })(n);
+    }
+    return chain;
+  }).catch(function () {
+    msg.style.display = 'block';
+    msg.textContent = 'This PDF could not be shown.';
+  });
+})();
+</script>
+</body>
+</html>`;
+}
 
 function iconForCategory(category) {
   switch (category) {
@@ -130,9 +201,14 @@ export default function PhoneStorageScreen({ onBack }) {
   const [previewText, setPreviewText] = useState('');
   const [previewTextLoading, setPreviewTextLoading] = useState(false);
   const [previewTextError, setPreviewTextError] = useState('');
+  const [previewPdfBase64, setPreviewPdfBase64] = useState('');
+  const [previewPdfLoading, setPreviewPdfLoading] = useState(false);
+  const [previewPdfError, setPreviewPdfError] = useState('');
+  const [pcStatus, setPcStatus] = useState({ state: 'checking', hostName: '', url: '' });
   const [gridWidth, setGridWidth] = useState(0);
   const [backupOpen, setBackupOpen] = useState(false);
   const mountedRef = useRef(true);
+  const previewTokenRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -171,6 +247,36 @@ export default function PhoneStorageScreen({ onBack }) {
     setLoading(false);
   }, []);
 
+  const checkPc = useCallback(async () => {
+    const saved = await loadConnection();
+    if (!saved) {
+      if (mountedRef.current) setPcStatus({ state: 'none', hostName: '', url: '' });
+      return;
+    }
+    if (mountedRef.current) {
+      setPcStatus((prev) =>
+        prev.state === 'online' && prev.url === saved.url
+          ? prev
+          : { state: 'checking', hostName: saved.hostName || 'PC', url: saved.url }
+      );
+    }
+    try {
+      const live = await connectDesktop(saved.url, saved.pairCode, { timeoutMs: 3500 });
+      await saveConnection(live);
+      if (mountedRef.current) {
+        setPcStatus({
+          state: 'online',
+          hostName: live.hostName || saved.hostName || 'PC',
+          url: live.url,
+        });
+      }
+    } catch {
+      if (mountedRef.current) {
+        setPcStatus({ state: 'offline', hostName: saved.hostName || 'PC', url: saved.url });
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (!supported()) return undefined;
     // Timer keeps the first scan off the effect body (avoids a cascading
@@ -188,15 +294,59 @@ export default function PhoneStorageScreen({ onBack }) {
     loadHidden().then((list) => {
       if (mountedRef.current) setHidden(list);
     });
+    const pcTimer = setTimeout(() => {
+      checkPc();
+    }, 0);
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') scan();
+      if (state === 'active') {
+        scan();
+        checkPc();
+      }
     });
-    return () => sub.remove();
-  }, [scan]);
+    return () => {
+      clearTimeout(pcTimer);
+      sub.remove();
+    };
+  }, [scan, checkPc]);
+
+  const pdfHtml = useMemo(
+    () => (previewPdfBase64 ? buildPdfHtml(previewPdfBase64) : ''),
+    [previewPdfBase64]
+  );
+  const pdfPreviewOpen = !!(preview && isPdfFile(preview));
 
   const openPreviewModal = (item) => {
+    const token = previewTokenRef.current + 1;
+    previewTokenRef.current = token;
     setPreview(item);
-    if (item && isTextFile(item)) {
+    setPreviewPdfBase64('');
+    setPreviewPdfError('');
+    setPreviewPdfLoading(false);
+    if (item && isPdfFile(item)) {
+      setPreviewText('');
+      setPreviewTextLoading(false);
+      setPreviewTextError('');
+      setPreviewPdfLoading(true);
+      let tempUri = '';
+      (async () => {
+        try {
+          const readable = await getReadableUri(item);
+          tempUri = readable.temp ? readable.uri : '';
+          const base64 = await FileSystem.readAsStringAsync(readable.uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          if (!base64) throw new Error('empty');
+          if (mountedRef.current && previewTokenRef.current === token) setPreviewPdfBase64(base64);
+        } catch {
+          if (mountedRef.current && previewTokenRef.current === token) {
+            setPreviewPdfError('This PDF could not be read from the phone.');
+          }
+        } finally {
+          if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+          if (mountedRef.current && previewTokenRef.current === token) setPreviewPdfLoading(false);
+        }
+      })();
+    } else if (item && isTextFile(item)) {
       setPreviewTextLoading(true);
       setPreviewText('');
       setPreviewTextError('');
@@ -216,44 +366,10 @@ export default function PhoneStorageScreen({ onBack }) {
     setPreviewText('');
     setPreviewTextLoading(false);
     setPreviewTextError('');
+    setPreviewPdfBase64('');
+    setPreviewPdfLoading(false);
+    setPreviewPdfError('');
   }, []);
-
-  const mimeForItem = (item) => {
-    const ext = String(item?.name || '').split('.').pop().toLowerCase();
-    const map = {
-      pdf: 'application/pdf',
-      doc: 'application/msword',
-      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      xls: 'application/vnd.ms-excel',
-      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      ppt: 'application/vnd.ms-powerpoint',
-      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      txt: 'text/plain',
-    };
-    return map[ext] || '';
-  };
-
-  const openPreview = async (item) => {
-    if (!item) return;
-    try {
-      const file = new ExpoFile(item.uri);
-      const mimeType = mimeForItem(item) || file.type || '';
-      const opts = mimeType ? { mimeType } : undefined;
-      const can = await file.canPreview(opts);
-      if (can) {
-        await file.preview(opts);
-        return;
-      }
-      const opened = await Linking.openURL(item.uri);
-      if (!opened) setError('No app found to open this file.');
-    } catch (e) {
-      try {
-        await Linking.openURL(item.uri);
-      } catch {
-        setError(e?.message || 'File could not be opened.');
-      }
-    }
-  };
 
   const onOpenSettings = () => {
     Linking.openSettings().catch(() => setError('Settings did not open. Open phone settings and allow Photos access.'));
@@ -414,10 +530,59 @@ export default function PhoneStorageScreen({ onBack }) {
         onReset={onRefresh}
       />
 
-      <View style={styles.backupBar}>
+      <View
+        style={[
+          styles.backupBar,
+          pcStatus.state === 'online' && styles.backupBarOnline,
+          pcStatus.state === 'offline' && styles.backupBarOffline,
+        ]}
+      >
+        <View
+          style={[
+            styles.backupBarIcon,
+            pcStatus.state === 'online' && styles.backupBarIconOnline,
+          ]}
+        >
+          <Ionicons
+            name={
+              pcStatus.state === 'online'
+                ? 'cloud-done'
+                : pcStatus.state === 'offline'
+                  ? 'cloud-offline'
+                  : 'cloud-upload-outline'
+            }
+            size={18}
+            color={pcStatus.state === 'online' ? '#34D399' : '#7DD3FC'}
+          />
+        </View>
         <View style={styles.backupBarText}>
-          <Text style={styles.backupBarTitle}>Backup to PC</Text>
-          <Text style={styles.backupBarHint}>Save phone files to your PC over Wi-Fi.</Text>
+          <View style={styles.statusLine}>
+            <View
+              style={[
+                styles.statusDot,
+                pcStatus.state === 'online' && styles.statusDotOnline,
+                pcStatus.state === 'offline' && styles.statusDotOffline,
+              ]}
+            />
+            <Text style={styles.backupBarTitle} numberOfLines={1}>
+              {pcStatus.state === 'online'
+                ? `Connected to ${pcStatus.hostName}`
+                : pcStatus.state === 'offline'
+                  ? `${pcStatus.hostName} is offline`
+                  : pcStatus.state === 'checking'
+                    ? 'Checking PC connection...'
+                    : 'Backup to PC'}
+            </Text>
+          </View>
+          <Text style={styles.backupBarHint} numberOfLines={1}>
+            {pcStatus.state === 'online'
+              ? `Ready to save files · ${pcStatus.url}`
+              : pcStatus.state === 'offline'
+                ? 'Open PC Claude Backup on your PC.'
+                : pcStatus.state === 'checking'
+                  ? 'Looking for your saved PC...'
+                  : 'Save phone files to your PC over Wi-Fi.'}
+          </Text>
         </View>
         <TouchableOpacity
           style={styles.backupBarBtn}
@@ -425,7 +590,9 @@ export default function PhoneStorageScreen({ onBack }) {
           activeOpacity={0.85}
         >
           <Ionicons name="cloud-upload-outline" size={15} color="#0B1220" />
-          <Text style={styles.backupBarBtnText}>Backup</Text>
+          <Text style={styles.backupBarBtnText}>
+            {pcStatus.state === 'online' ? 'Backup' : 'Connect'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -629,7 +796,7 @@ export default function PhoneStorageScreen({ onBack }) {
       {/* Preview / details modal */}
       <Modal visible={!!preview} transparent animationType="fade" onRequestClose={closePreview}>
         <View style={styles.modalBackdrop}>
-          <SafeAreaView style={styles.modalCard} edges={['top', 'bottom']}>
+          <SafeAreaView style={[styles.modalCard, pdfPreviewOpen && styles.modalCardFull]} edges={['top', 'bottom']}>
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle} numberOfLines={1}>
                 {preview?.name || ''}
@@ -639,7 +806,31 @@ export default function PhoneStorageScreen({ onBack }) {
               </TouchableOpacity>
             </View>
 
-            {preview && isVisual(preview) && preview.uri ? (
+            {pdfPreviewOpen ? (
+              <View style={styles.previewPdfBox}>
+                {previewPdfLoading ? (
+                  <View style={styles.pdfCenter}>
+                    <ActivityIndicator color="#38BDF8" />
+                    <Text style={styles.previewFileName}>Loading PDF...</Text>
+                  </View>
+                ) : previewPdfError ? (
+                  <View style={styles.pdfCenter}>
+                    <MaterialCommunityIcons name="file-pdf-box" size={44} color="#F87171" />
+                    <Text style={styles.previewFileName}>{previewPdfError}</Text>
+                  </View>
+                ) : pdfHtml ? (
+                  <WebView
+                    originWhitelist={['*']}
+                    source={{ html: pdfHtml, baseUrl: 'https://cdnjs.cloudflare.com' }}
+                    style={styles.pdfWebView}
+                    javaScriptEnabled
+                    domStorageEnabled
+                    bounces={false}
+                    showsVerticalScrollIndicator
+                  />
+                ) : null}
+              </View>
+            ) : preview && isVisual(preview) && preview.uri ? (
               <Image source={{ uri: preview.uri }} style={styles.previewImage} resizeMode="contain" />
             ) : preview && isTextFile(preview) ? (
               <View style={styles.previewTextBox}>
@@ -673,16 +864,6 @@ export default function PhoneStorageScreen({ onBack }) {
             </View>
 
             <View style={styles.modalActions}>
-              {preview && !isVisual(preview) ? (
-                <TouchableOpacity
-                  style={styles.openBtn}
-                  onPress={() => preview && openPreview(preview)}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="open-outline" size={16} color="#0B1220" />
-                  <Text style={styles.openBtnText}>Open</Text>
-                </TouchableOpacity>
-              ) : null}
               <TouchableOpacity
                 style={styles.removeBtn}
                 onPress={() => askRemoveItem(preview)}
@@ -699,7 +880,10 @@ export default function PhoneStorageScreen({ onBack }) {
       <PcBackupModal
         visible={backupOpen}
         items={allItems}
-        onClose={() => setBackupOpen(false)}
+        onClose={() => {
+          setBackupOpen(false);
+          checkPc();
+        }}
       />
     </View>
   );
@@ -734,9 +918,30 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(129, 140, 248, 0.3)',
   },
+  backupBarOnline: {
+    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    borderColor: 'rgba(52, 211, 153, 0.35)',
+  },
+  backupBarOffline: {
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    borderColor: 'rgba(248, 113, 113, 0.25)',
+  },
+  backupBarIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+  },
+  backupBarIconOnline: { backgroundColor: 'rgba(52, 211, 153, 0.14)' },
   backupBarText: { flex: 1 },
-  backupBarTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
-  backupBarHint: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
+  statusLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#7DD3FC' },
+  statusDotOnline: { backgroundColor: '#34D399' },
+  statusDotOffline: { backgroundColor: '#F87171' },
+  backupBarTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800', flexShrink: 1 },
+  backupBarHint: { color: '#94A3B8', fontSize: 11, marginTop: 3 },
   backupBarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -852,6 +1057,10 @@ const styles = StyleSheet.create({
   videoBadgeText: { color: '#E2E8F0', fontSize: 8.5, fontWeight: '700' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.92)', justifyContent: 'center', padding: 14 },
   modalCard: { backgroundColor: '#0F172A', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: 'rgba(56, 189, 248, 0.25)' },
+  modalCardFull: { flex: 1, maxHeight: '100%' },
+  previewPdfBox: { flex: 1, width: '100%', minHeight: 360, borderRadius: 12, backgroundColor: '#020617', overflow: 'hidden' },
+  pdfCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 20 },
+  pdfWebView: { flex: 1, backgroundColor: '#020617' },
   modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 },
   modalTitle: { flex: 1, color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
   previewImage: { width: '100%', height: 360, borderRadius: 12, backgroundColor: '#020617' },

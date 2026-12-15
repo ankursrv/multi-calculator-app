@@ -467,6 +467,37 @@ export function filterByCategory(items, categoryId) {
   return items.filter((item) => item.category === categoryId);
 }
 
+export function isPdfFile(item) {
+  const ext = String(item?.name || '').split('.').pop().toLowerCase();
+  return ext === 'pdf';
+}
+
+// Gives a local file:// path for previewing. Android SAF content:// URIs are
+// copied into the app cache first, because readers cannot always open them.
+export async function getReadableUri(item) {
+  let uri = String(item?.uri || '');
+  if (!uri) throw new Error('File has no path.');
+  if (Platform.OS === 'android' && item?.source === 'media' && item?.id) {
+    try {
+      const contentUri = await MediaLibrary.getAssetContentUriAsync(String(item.id));
+      if (contentUri) uri = contentUri;
+    } catch {
+      // keep the original URI
+    }
+  }
+  if (!uri.startsWith('content://') && !uri.startsWith('ph://')) {
+    return { uri, temp: false };
+  }
+  const base = FileSystem.cacheDirectory || '';
+  if (!base) return { uri, temp: false };
+  const folder = `${base}preview/`;
+  await FileSystem.makeDirectoryAsync(folder, { intermediates: true }).catch(() => {});
+  const safeName = String(item?.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
+  const dest = `${folder}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
+  await FileSystem.copyAsync({ from: uri, to: dest });
+  return { uri: dest, temp: true };
+}
+
 export const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'csv', 'json', 'log', 'xml', 'html', 'htm', 'ini', 'yaml', 'yml', 'rtf',
 ]);
