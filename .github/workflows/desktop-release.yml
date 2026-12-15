@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "desktop-v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -30,7 +29,16 @@ jobs:
       - name: Test server
         run: npm test
 
-      - name: Build and publish Windows installer
-        run: npm run release -- --publish always
+      - name: Build Windows installer
+        run: npm run dist
+
+      - name: Publish installer to GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "PC Claude Backup ${TAG#desktop-}" --generate-notes
+          fi
+          gh release upload "$TAG" dist/PC-Claude-Backup-Setup-*.exe dist/PC-Claude-Backup-Setup-*.exe.blockmap --clobber
