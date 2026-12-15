@@ -34,6 +34,15 @@
         }
       ],
       [
+        "expo-media-library",
+        {
+          "photosPermission": "App ko aapki photos dikhane ke liye gallery access chahiye.",
+          "savePhotosPermission": "App ko photos save karne ke liye gallery access chahiye.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": ["photo", "video", "audio"]
+        }
+      ],
+      [
         "expo-notifications",
         {
           "sounds": [

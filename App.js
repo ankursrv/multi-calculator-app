@@ -38,6 +38,7 @@ import GoldRateScreen from './src/screens/GoldRateScreen';
 import TyohaarCalendarScreen from './src/screens/TyohaarCalendarScreen';
 import StockMarketScreen from './src/screens/StockMarketScreen';
 import OrderDetailsScreen from './src/screens/OrderDetailsScreen';
+import PhoneStorageScreen from './src/screens/PhoneStorageScreen';
 
 // Global Web Style to remove focus-visible outlines from all input boxes
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -396,6 +397,10 @@ function MainApp() {
 
           {currentScreen === 'stock' && (
           <StockMarketScreen onBack={() => goBack()} />
+          )}
+
+          {currentScreen === 'phonefiles' && (
+          <PhoneStorageScreen onBack={() => goBack()} />
           )}
 
           {currentScreen === 'order-details' && (
