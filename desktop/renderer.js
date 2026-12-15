@@ -95,7 +95,7 @@ function renderRecent(recent) {
     name.textContent = file.name || 'file';
     const meta = document.createElement('div');
     meta.className = 'recent-meta';
-    meta.textContent = `${file.category || 'other'} · ${file.device || 'Phone'} · ${formatDate(file.savedAt)}`;
+    meta.textContent = `${file.path || file.category || 'other'} · ${formatDate(file.savedAt)}`;
     wrap.appendChild(name);
     wrap.appendChild(meta);
     const size = document.createElement('span');

@@ -5,7 +5,7 @@ const { createBackupServer } = require('./server');
 
 let mainWindow = null;
 let backupServer = null;
-let receiveDir = '';
+let config = null;
 let tray = null;
 let isQuitting = false;
 let trayHintShown = false;
@@ -18,25 +18,39 @@ function defaultReceiveDir() {
   return path.join(app.getPath('documents'), 'PC Claude Backup');
 }
 
-function loadReceiveDir() {
+function generatePairCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function loadConfig() {
+  const next = { receiveDir: defaultReceiveDir(), pairCode: '' };
   try {
     const raw = fs.readFileSync(configPath(), 'utf8');
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.receiveDir === 'string' && parsed.receiveDir.trim()) {
-      return parsed.receiveDir;
+      next.receiveDir = parsed.receiveDir.trim();
+    }
+    if (parsed && /^\d{6}$/.test(String(parsed.pairCode || ''))) {
+      next.pairCode = String(parsed.pairCode);
     }
   } catch {
     // first run or bad config
   }
-  return defaultReceiveDir();
+  if (!next.pairCode) next.pairCode = generatePairCode();
+  saveConfig(next);
+  return next;
 }
 
-function saveReceiveDir(dir) {
+function saveConfig(next) {
   try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
-    fs.writeFileSync(configPath(), JSON.stringify({ receiveDir: dir }, null, 2), 'utf8');
+    fs.writeFileSync(
+      configPath(),
+      JSON.stringify({ receiveDir: next.receiveDir, pairCode: next.pairCode }, null, 2),
+      'utf8'
+    );
   } catch {
-    // folder still works for this session
+    // settings still work for this session
   }
 }
 
@@ -47,9 +61,9 @@ function sendState(state) {
 }
 
 async function startServer() {
-  receiveDir = loadReceiveDir();
   backupServer = createBackupServer({
-    receiveDir,
+    receiveDir: config.receiveDir,
+    pairCode: config.pairCode,
     port: 47800,
     version: app.getVersion(),
     onUpdate: sendState,
@@ -133,24 +147,24 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     ipcMain.handle('get-state', () => backupServer?.getState() || { running: false });
     ipcMain.handle('open-folder', async () => {
-      if (!receiveDir) return { ok: false };
-      const err = await shell.openPath(receiveDir);
+      if (!config?.receiveDir) return { ok: false };
+      const err = await shell.openPath(config.receiveDir);
       return { ok: !err, error: err || '' };
     });
     ipcMain.handle('choose-folder', async () => {
       if (!backupServer) return { ok: false, error: 'Server is not ready.' };
       const res = await dialog.showOpenDialog(mainWindow, {
         title: 'Choose backup folder',
-        defaultPath: receiveDir || defaultReceiveDir(),
+        defaultPath: config?.receiveDir || defaultReceiveDir(),
         properties: ['openDirectory', 'createDirectory'],
       });
       if (res.canceled || !res.filePaths || !res.filePaths[0]) {
         return { ok: false, canceled: true, state: backupServer.getState() };
       }
       try {
-        receiveDir = res.filePaths[0];
-        saveReceiveDir(receiveDir);
-        const state = await backupServer.setReceiveDir(receiveDir);
+        config.receiveDir = res.filePaths[0];
+        saveConfig(config);
+        const state = await backupServer.setReceiveDir(config.receiveDir);
         sendState(state);
         return { ok: true, state };
       } catch (err) {
@@ -162,10 +176,15 @@ if (!gotLock) {
       return true;
     });
 
+    config = loadConfig();
     try {
       await startServer();
     } catch (err) {
       console.error('Backup server failed to start:', err);
+      dialog.showErrorBox(
+        'PC Claude Backup',
+        'The backup server could not start. Close other apps using port 47800 and open PC Claude Backup again.'
+      );
     }
     createTray();
     createWindow();

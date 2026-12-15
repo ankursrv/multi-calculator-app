@@ -8,17 +8,41 @@ const APP_ID = 'pc-claude-backup';
 const INDEX_NAME = 'backup-index.json';
 const RECENT_LIMIT = 100;
 
+const VIRTUAL_ADAPTER_RE = /(vethernet|wsl|hyper-?v|docker|vmware|virtualbox|vbox|loopback|tailscale|zerotier|vpn|tap|tun|bluetooth|npcap|hamachi|radmin|utun|host-only|default switch)/i;
+const WIFI_ADAPTER_RE = /(wi-?fi|wlan|wireless|wlp|wlx)/i;
+const ETHERNET_ADAPTER_RE = /(ethernet|eth\d|en\d|lan|local area)/i;
+
+function isPrivateIPv4(address) {
+  const parts = String(address || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part))) return false;
+  if (parts[0] === 10) return true;
+  if (parts[0] === 192 && parts[1] === 168) return true;
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  return false;
+}
+
+function addressRank(name, address) {
+  let score = 0;
+  if (!VIRTUAL_ADAPTER_RE.test(name)) score += 100;
+  if (WIFI_ADAPTER_RE.test(name)) score += 30;
+  else if (ETHERNET_ADAPTER_RE.test(name)) score += 20;
+  if (isPrivateIPv4(address)) score += 40;
+  if (/^169\.254\./.test(address)) score -= 200;
+  return score;
+}
+
 function getLanAddresses(port) {
-  const list = [];
+  const found = [];
   const nets = os.networkInterfaces();
   Object.keys(nets).forEach((name) => {
     (nets[name] || []).forEach((net) => {
       if (net && net.family === 'IPv4' && !net.internal) {
-        list.push({ name, address: net.address, url: `http://${net.address}:${port}` });
+        found.push({ name, address: net.address, url: `http://${net.address}:${port}` });
       }
     });
   });
-  return list;
+  found.sort((a, b) => addressRank(b.name, b.address) - addressRank(a.name, a.address));
+  return found;
 }
 
 function sanitizeSegment(value, fallback) {
@@ -119,9 +143,11 @@ function createBackupServer({ receiveDir, port = 47800, pairCode, version = '0.1
     const sub = sanitizeSegment(url.searchParams.get('sub'), 'Phone');
     const device = sanitizeSegment(url.searchParams.get('device'), 'Phone');
     const modified = Number(url.searchParams.get('modified')) || Date.now();
+    const activeRoot = root;
+    const activeIndex = index;
     const relPath = [device, category, sub, name].join('/');
-    const dest = path.join(root, ...relPath.split('/'));
-    const relative = path.relative(root, dest);
+    const dest = path.join(activeRoot, ...relPath.split('/'));
+    const relative = path.relative(activeRoot, dest);
     if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
       json(res, 400, { ok: false, error: 'Invalid file path.' });
       return;
@@ -158,7 +184,7 @@ function createBackupServer({ receiveDir, port = 47800, pairCode, version = '0.1
       if (aborted) return;
 
       const sha256 = hash.digest('hex');
-      const old = index.files[relPath];
+      const old = activeIndex.files[relPath];
       if (old && old.sha256 === sha256 && fs.existsSync(dest)) {
         await fs.promises.rm(tmp, { force: true });
         json(res, 200, { ok: true, skipped: true, path: relPath, size });
@@ -180,9 +206,9 @@ function createBackupServer({ receiveDir, port = 47800, pairCode, version = '0.1
         modified,
         savedAt,
       };
-      index.files[relPath] = entry;
-      index.recent = [entry, ...index.recent.filter((item) => item.path !== relPath)].slice(0, RECENT_LIMIT);
-      await saveIndex(root, index);
+      activeIndex.files[relPath] = entry;
+      activeIndex.recent = [entry, ...activeIndex.recent.filter((item) => item.path !== relPath)].slice(0, RECENT_LIMIT);
+      await saveIndex(activeRoot, activeIndex);
       json(res, 200, { ok: true, skipped: false, path: relPath, size });
       notify();
     } catch (err) {

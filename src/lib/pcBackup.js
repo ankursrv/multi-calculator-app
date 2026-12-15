@@ -181,13 +181,16 @@ export async function connectDesktop(url, pairCode, { signal, timeoutMs = CONNEC
     });
   } catch {
     if (signal?.aborted) throw cancelledError();
-    if (timedOut) throw new Error('PC is not answering. Check that PC Claude Backup is open.');
+    if (timedOut)
+      throw new Error(
+        'PC is not answering. Check that PC Claude Backup is open, use the Wi-Fi address shown on the PC, and allow it in Windows Firewall.'
+      );
     throw new Error('PC not found. Check Wi-Fi and the address.');
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener?.('abort', onAbort);
   }
-  if (res.status === 401) throw new Error('Pair code is wrong.');
+  if (res.status === 401) throw new Error('Pair code is wrong. Check the code shown on the PC app.');
   if (!res.ok) throw new Error('PC app did not answer.');
   let info;
   try {
