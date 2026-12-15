@@ -1,0 +1,140 @@
+const { app, BrowserWindow, ipcMain, shell, clipboard, dialog } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const { createBackupServer } = require('./server');
+
+let mainWindow = null;
+let backupServer = null;
+let receiveDir = '';
+
+function configPath() {
+  return path.join(app.getPath('userData'), 'config.json');
+}
+
+function defaultReceiveDir() {
+  return path.join(app.getPath('documents'), 'PC Claude Backup');
+}
+
+function loadReceiveDir() {
+  try {
+    const raw = fs.readFileSync(configPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.receiveDir === 'string' && parsed.receiveDir.trim()) {
+      return parsed.receiveDir;
+    }
+  } catch {
+    // first run or bad config
+  }
+  return defaultReceiveDir();
+}
+
+function saveReceiveDir(dir) {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify({ receiveDir: dir }, null, 2), 'utf8');
+  } catch {
+    // folder still works for this session
+  }
+}
+
+function sendState(state) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('state', state);
+  }
+}
+
+async function startServer() {
+  receiveDir = loadReceiveDir();
+  backupServer = createBackupServer({
+    receiveDir,
+    port: 47800,
+    version: app.getVersion(),
+    onUpdate: sendState,
+  });
+  await backupServer.start();
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 900,
+    height: 680,
+    minWidth: 760,
+    minHeight: 560,
+    backgroundColor: '#0B1220',
+    title: 'PC Claude Backup',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    ipcMain.handle('get-state', () => backupServer?.getState() || { running: false });
+    ipcMain.handle('open-folder', async () => {
+      if (!receiveDir) return { ok: false };
+      const err = await shell.openPath(receiveDir);
+      return { ok: !err, error: err || '' };
+    });
+    ipcMain.handle('choose-folder', async () => {
+      if (!backupServer) return { ok: false, error: 'Server is not ready.' };
+      const res = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose backup folder',
+        defaultPath: receiveDir || defaultReceiveDir(),
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (res.canceled || !res.filePaths || !res.filePaths[0]) {
+        return { ok: false, canceled: true, state: backupServer.getState() };
+      }
+      try {
+        receiveDir = res.filePaths[0];
+        saveReceiveDir(receiveDir);
+        const state = await backupServer.setReceiveDir(receiveDir);
+        sendState(state);
+        return { ok: true, state };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Folder could not be changed.' };
+      }
+    });
+    ipcMain.handle('copy-text', (_event, text) => {
+      clipboard.writeText(String(text || ''));
+      return true;
+    });
+
+    try {
+      await startServer();
+    } catch (err) {
+      console.error('Backup server failed to start:', err);
+    }
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  app.on('before-quit', () => {
+    if (backupServer) backupServer.stop().catch(() => {});
+  });
+}

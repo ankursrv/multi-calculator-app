@@ -1,0 +1,260 @@
+import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import * as FileSystem from 'expo-file-system/legacy';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Sends phone files to the PC Claude Backup desktop app on the same Wi-Fi.
+// The desktop app listens on port 47800 and accepts raw binary uploads.
+
+export const DEFAULT_PORT = 47800;
+const CACHE_FOLDER = `${FileSystem.cacheDirectory || ''}pc-backup/`;
+const CONNECTION_KEY = '@pc_backup_connection_v1';
+const DONE_KEY = '@pc_backup_done_v1';
+const MAX_DONE = 5000;
+
+export function normalizeServerUrl(input) {
+  let value = String(input || '').trim();
+  if (!value) return '';
+  if (!/^https?:\/\//i.test(value)) value = `http://${value}`;
+  value = value.replace(/\/+$/g, '');
+  const match = value.match(/^https?:\/\/[^/:]+/i);
+  if (match && !/^https?:\/\/[^/]+:\d+/i.test(value)) {
+    value = `${match[0]}:${DEFAULT_PORT}${value.slice(match[0].length)}`;
+  }
+  return value;
+}
+
+export async function loadConnection() {
+  try {
+    const raw = await AsyncStorage.getItem(CONNECTION_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && parsed.url && parsed.pairCode) return parsed;
+  } catch {
+    // no saved connection
+  }
+  return null;
+}
+
+export async function saveConnection(connection) {
+  if (!connection || !connection.url || !connection.pairCode) return;
+  try {
+    await AsyncStorage.setItem(
+      CONNECTION_KEY,
+      JSON.stringify({
+        url: connection.url,
+        pairCode: String(connection.pairCode),
+        hostName: connection.hostName || 'PC',
+        receiveDir: connection.receiveDir || '',
+      })
+    );
+  } catch {
+    // backup still works for this session
+  }
+}
+
+export async function clearConnection() {
+  try {
+    await AsyncStorage.removeItem(CONNECTION_KEY);
+  } catch {
+    // not fatal
+  }
+}
+
+export async function loadDoneMap() {
+  try {
+    const raw = await AsyncStorage.getItem(DONE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveDoneMap(map) {
+  try {
+    const entries = Object.entries(map || {});
+    if (entries.length > MAX_DONE) {
+      entries.sort((a, b) => (Number(a[1]) || 0) - (Number(b[1]) || 0));
+      const trimmed = Object.fromEntries(entries.slice(entries.length - MAX_DONE));
+      await AsyncStorage.setItem(DONE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+    await AsyncStorage.setItem(DONE_KEY, JSON.stringify(map || {}));
+  } catch {
+    // not fatal
+  }
+}
+
+export function itemSignature(item, connection) {
+  const base = connection?.receiveDir || '';
+  return `${connection?.url || ''}|${base}|${item?.key || item?.uri || item?.name || ''}|${Number(item?.size) || 0}|${Number(item?.modified) || 0}`;
+}
+
+export function getDeviceName() {
+  try {
+    const name = String(Constants.deviceName || '').trim();
+    if (name) return name;
+  } catch {
+    // fall through
+  }
+  if (Platform.OS === 'android') return 'Android Phone';
+  if (Platform.OS === 'ios') return 'iPhone';
+  return 'Phone';
+}
+
+export async function connectDesktop(url, pairCode) {
+  const cleanUrl = normalizeServerUrl(url);
+  if (!cleanUrl) throw new Error('Enter the PC address shown in the desktop app.');
+  let res;
+  try {
+    res = await fetch(`${cleanUrl}/api/info`, {
+      method: 'GET',
+      headers: { 'x-pair-code': String(pairCode || '').trim() },
+    });
+  } catch {
+    throw new Error('PC not found. Check Wi-Fi and the address.');
+  }
+  if (res.status === 401) throw new Error('Pair code is wrong.');
+  if (!res.ok) throw new Error('PC app did not answer.');
+  let info;
+  try {
+    info = await res.json();
+  } catch {
+    throw new Error('PC app sent a bad answer.');
+  }
+  if (!info || info.app !== 'pc-claude-backup') {
+    throw new Error('This is not the PC Claude Backup app.');
+  }
+  return { ...info, url: cleanUrl, pairCode: String(pairCode || '').trim() };
+}
+
+async function localUploadUri(item) {
+  const uri = String(item?.uri || '');
+  if (!uri) throw new Error('File has no path.');
+  if (!uri.startsWith('content://') && !uri.startsWith('ph://')) return { uri, temp: false };
+
+  await FileSystem.makeDirectoryAsync(CACHE_FOLDER, { intermediates: true }).catch(() => {});
+  const safeName = String(item?.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
+  const dest = `${CACHE_FOLDER}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
+  await FileSystem.copyAsync({ from: uri, to: dest });
+  return { uri: dest, temp: true };
+}
+
+export async function uploadItem(url, pairCode, item, deviceName) {
+  const local = await localUploadUri(item);
+  try {
+    const params = new URLSearchParams({
+      name: String(item?.name || 'file'),
+      category: String(item?.category || 'other'),
+      sub: String(item?.album || item?.folder || (item?.source === 'picked' ? 'Picked' : 'Phone')),
+      device: String(deviceName || getDeviceName()),
+      modified: String(item?.modified || 0),
+    });
+    const target = `${url}/api/upload?${params.toString()}`;
+    const res = await FileSystem.uploadAsync(target, local.uri, {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-pair-code': String(pairCode || ''),
+      },
+    });
+    if (!res || res.status < 200 || res.status >= 300) {
+      let message = `Upload failed (${res?.status || 'network'}).`;
+      try {
+        const body = JSON.parse(res?.body || '{}');
+        if (body?.error) message = body.error;
+      } catch {
+        // keep the status message
+      }
+      throw new Error(message);
+    }
+    try {
+      return JSON.parse(res.body || '{}');
+    } catch {
+      return { ok: true, skipped: false };
+    }
+  } finally {
+    if (local.temp) {
+      FileSystem.deleteAsync(local.uri, { idempotent: true }).catch(() => {});
+    }
+  }
+}
+
+export async function backupItems({ url, pairCode, items, deviceName, onProgress, onItemDone } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const device = deviceName || getDeviceName();
+  let uploaded = 0;
+  let skipped = 0;
+  let failed = 0;
+  let lastError = '';
+
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (typeof onProgress === 'function') {
+      onProgress({ current: i, total: list.length, item, uploaded, skipped, failed });
+    }
+    try {
+      const res = await uploadItem(url, pairCode, item, device);
+      if (res && res.skipped) skipped += 1;
+      else uploaded += 1;
+      if (typeof onItemDone === 'function') onItemDone(item);
+    } catch (err) {
+      failed += 1;
+      lastError = err?.message || 'Upload failed.';
+    }
+  }
+
+  if (typeof onProgress === 'function') {
+    onProgress({ current: list.length, total: list.length, item: null, uploaded, skipped, failed });
+  }
+  return { total: list.length, uploaded, skipped, failed, lastError };
+}
+
+// Auto backup: upload only files that are not marked as backed up for this PC folder.
+export async function autoBackup({ items, connection, onProgress } = {}) {
+  const saved = connection || (await loadConnection());
+  if (!saved || !saved.url || !saved.pairCode) {
+    return { skipped: true, reason: 'no-connection', total: 0, uploaded: 0, skippedCount: 0, failed: 0 };
+  }
+  const list = (Array.isArray(items) ? items : []).filter((item) => item && item.uri);
+  if (!list.length) {
+    return { skipped: true, reason: 'no-files', total: 0, uploaded: 0, skippedCount: 0, failed: 0 };
+  }
+
+  let live;
+  try {
+    live = await connectDesktop(saved.url, saved.pairCode);
+  } catch {
+    return { skipped: true, reason: 'offline', total: list.length, uploaded: 0, skippedCount: 0, failed: 0 };
+  }
+
+  const done = await loadDoneMap();
+  const pending = list.filter((item) => !done[itemSignature(item, live)]);
+  if (!pending.length) {
+    return { skipped: true, reason: 'up-to-date', total: list.length, uploaded: 0, skippedCount: 0, failed: 0 };
+  }
+
+  const result = await backupItems({
+    url: live.url,
+    pairCode: live.pairCode,
+    items: pending,
+    deviceName: getDeviceName(),
+    onProgress: (p) => {
+      if (typeof onProgress === 'function') {
+        onProgress({ ...p, pending: pending.length, totalAll: list.length });
+      }
+    },
+    onItemDone: (item) => {
+      done[itemSignature(item, live)] = Date.now();
+    },
+  });
+  await saveDoneMap(done);
+  return {
+    ...result,
+    total: pending.length,
+    totalAll: list.length,
+    pending: pending.length,
+    ran: true,
+  };
+}

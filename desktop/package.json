@@ -1,0 +1,60 @@
+{
+  "name": "pc-claude-backup",
+  "version": "0.1.0",
+  "description": "PC Claude Backup - phone files backup to this PC.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/server.test.js",
+    "dist": "electron-builder --win --x64 --publish never",
+    "release": "electron-builder --win --x64 --publish always"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.multicalc.pcclaudebackup",
+    "productName": "PC Claude Backup",
+    "artifactName": "PC-Claude-Backup-Setup-${version}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "index.html",
+      "styles.css",
+      "renderer.js",
+      "assets/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PC Claude Backup"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ankursrv",
+        "repo": "multi-calculator-app",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

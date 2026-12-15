@@ -94,6 +94,43 @@ For EAS builds the same two **public** values are already set in every build
 profile's `env` block in `eas.json`, so no extra setup is needed before
 `npx eas-cli build -p android --profile preview`.
 
+## 💻 PC Claude Backup (desktop app)
+
+The desktop app runs a small local server and saves phone files into
+`Documents/PC Claude Backup` on the PC. Phone and PC must be on the same Wi-Fi.
+
+### Run locally (development)
+```bash
+cd desktop
+npm install
+npm start
+```
+The desktop window shows the PC address and a 6 digit pair code. On the phone,
+open **PC Claude Storage** → **Backup to PC**, enter the address and code, then
+tap **Backup**.
+
+The backup folder is shown in the desktop window. Use **Change folder** to pick
+any drive or folder. The app remembers this choice after restart.
+
+After the first successful connect, the phone remembers the PC. When the app
+opens again, new files upload automatically to the PC. You can still tap
+**Backup** any time to run a manual backup.
+
+### Test the desktop server
+```bash
+cd desktop
+npm test
+```
+
+### Publish a desktop release
+Push a version tag. GitHub Actions builds the Windows installer and attaches it
+to the GitHub Release.
+```bash
+git tag desktop-v0.1.0
+git push origin desktop-v0.1.0
+```
+The installer file is named `PC-Claude-Backup-Setup-<version>.exe`.
+
 ## 📄 License
 MIT License
 

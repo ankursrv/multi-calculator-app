@@ -23,6 +23,7 @@ import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
 import { PriceAlertProvider } from './src/context/PriceAlertContext';
 import { DEFAULT_CITY, getGrahaRashiChakra, warmPanchangDays } from './src/utils/hinduPanchang';
 import SideDrawer from './src/components/SideDrawer';
+import PcAutoBackupRunner from './src/components/PcAutoBackupRunner';
 
 // Screens
 import HomeScreen from './src/screens/HomeScreen';
@@ -554,6 +555,7 @@ function MainApp() {
             onClose={() => setDrawerOpen(false)}
             onOpenOrderDetails={navigateToOrderDetails}
           />
+          <PcAutoBackupRunner />
         </View>
       </DrawerContext.Provider>
     );

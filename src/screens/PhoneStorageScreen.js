@@ -19,6 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { File as ExpoFile } from 'expo-file-system';
 import ScreenHeader from '../components/ScreenHeader';
+import PcBackupModal from '../components/PcBackupModal';
 import { Colors } from '../theme/colors';
 import { HIT_SLOP } from '../theme/touch';
 import {
@@ -130,6 +131,7 @@ export default function PhoneStorageScreen({ onBack }) {
   const [previewTextLoading, setPreviewTextLoading] = useState(false);
   const [previewTextError, setPreviewTextError] = useState('');
   const [gridWidth, setGridWidth] = useState(0);
+  const [backupOpen, setBackupOpen] = useState(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -412,6 +414,21 @@ export default function PhoneStorageScreen({ onBack }) {
         onReset={onRefresh}
       />
 
+      <View style={styles.backupBar}>
+        <View style={styles.backupBarText}>
+          <Text style={styles.backupBarTitle}>Backup to PC</Text>
+          <Text style={styles.backupBarHint}>Save phone files to your PC over Wi-Fi.</Text>
+        </View>
+        <TouchableOpacity
+          style={styles.backupBarBtn}
+          onPress={() => setBackupOpen(true)}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="cloud-upload-outline" size={15} color="#0B1220" />
+          <Text style={styles.backupBarBtnText}>Backup</Text>
+        </TouchableOpacity>
+      </View>
+
       {permission && (limited || expoGo) ? (
         <View style={styles.permissionBox}>
           <MaterialCommunityIcons name="information-outline" size={24} color="#7DD3FC" />
@@ -678,6 +695,12 @@ export default function PhoneStorageScreen({ onBack }) {
           </SafeAreaView>
         </View>
       </Modal>
+
+      <PcBackupModal
+        visible={backupOpen}
+        items={allItems}
+        onClose={() => setBackupOpen(false)}
+      />
     </View>
   );
 }
@@ -699,6 +722,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(56, 189, 248, 0.3)',
   },
+  backupBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 14,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(99, 102, 241, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(129, 140, 248, 0.3)',
+  },
+  backupBarText: { flex: 1 },
+  backupBarTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
+  backupBarHint: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
+  backupBarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: '#38BDF8',
+  },
+  backupBarBtnText: { color: '#0B1220', fontSize: 12, fontWeight: '900' },
   permissionBody: { flex: 1, gap: 4 },
   permissionTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
   permissionText: { color: '#94A3B8', fontSize: 11.5, lineHeight: 16 },

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'"
+    />
+    <title>PC Claude Backup</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3 4 7v10l8 4 8-4V7l-8-4Z" />
+              <path d="M4 7l8 4 8-4M12 11v10" />
+            </svg>
+          </div>
+          <div>
+            <h1>PC Claude Backup</h1>
+            <p>Phone files backup to this PC</p>
+          </div>
+        </div>
+        <div id="statusPill" class="status-pill">
+          <span class="dot"></span>
+          <span id="statusText">Starting...</span>
+        </div>
+      </header>
+
+      <main class="content">
+        <section class="card connect-card">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">Connect your phone</span>
+              <h2>Enter this address in the phone app</h2>
+            </div>
+            <span id="hostName" class="muted"></span>
+          </div>
+
+          <div id="addressList" class="address-list"></div>
+
+          <div class="pair-row">
+            <div class="pair-box">
+              <span class="label">Pair code</span>
+              <strong id="pairCode">------</strong>
+            </div>
+            <button id="copyBtn" class="btn primary">Copy address and code</button>
+          </div>
+
+          <p class="hint">
+            Phone and PC must be on the same Wi-Fi. Open PC Claude Storage on the phone, tap
+            Backup to PC, and enter the address and pair code above.
+          </p>
+        </section>
+
+        <section class="grid">
+          <div class="card stat-card">
+            <span class="label">Backup folder</span>
+            <div class="folder-path" id="folderPath">-</div>
+            <div class="btn-row">
+              <button id="openFolderBtn" class="btn">Open folder</button>
+              <button id="changeFolderBtn" class="btn primary">Change folder</button>
+            </div>
+          </div>
+
+          <div class="card stat-card">
+            <span class="label">Files backed up</span>
+            <strong id="fileCount">0</strong>
+            <span class="muted" id="totalSize">0 B</span>
+          </div>
+
+          <div class="card stat-card">
+            <span class="label">Last backup</span>
+            <strong id="lastBackup">Never</strong>
+            <span class="muted" id="serverVersion">-</span>
+          </div>
+        </section>
+
+        <section class="card recent-card">
+          <div class="card-head">
+            <h2>Recent uploads</h2>
+            <span id="recentCount" class="muted">0 files</span>
+          </div>
+          <div id="recentEmpty" class="empty">
+            No files yet. Back up from the phone app to see files here.
+          </div>
+          <div id="recentList" class="recent-list"></div>
+        </section>
+
+        <section class="card help-card">
+          <h2>How it works</h2>
+          <ol>
+            <li>Install PC Claude Backup on your PC and keep it open.</li>
+            <li>On the phone, open PC Claude Storage and tap Backup to PC.</li>
+            <li>Enter the address and pair code, then tap Backup now.</li>
+            <li>Files are saved in the backup folder on this PC.</li>
+          </ol>
+        </section>
+      </main>
+    </div>
+    <script src="renderer.js"></script>
+  </body>
+</html>
