@@ -1,23 +1,28 @@
 import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
-import { loadBackupPrefs } from '../lib/pcBackup';
+import { loadBackupPrefs, loadConnection } from '../lib/pcBackup';
 import { runAutoBackup } from '../lib/pcAutoBackup';
 import { syncBackgroundTaskRegistration } from '../lib/pcBackgroundTask';
 
-// Headless component. Registers OS background sync and runs auto backup when
-// the app opens or returns to the foreground.
+// Headless component. Registers OS background sync (only when a PC is paired)
+// and runs auto backup when the app opens or returns to the foreground.
 export default function PcAutoBackupRunner() {
   const busyRef = useRef(false);
 
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
     let timer = null;
+    let bgTimer = null;
 
-    loadBackupPrefs()
-      .then((prefs) =>
-        syncBackgroundTaskRegistration(!!(prefs.autoBackupEnabled && prefs.backgroundSyncEnabled))
-      )
-      .catch(() => {});
+    bgTimer = setTimeout(async () => {
+      try {
+        const [prefs, conn] = await Promise.all([loadBackupPrefs(), loadConnection()]);
+        const shouldEnable = !!(conn && prefs.autoBackupEnabled && prefs.backgroundSyncEnabled);
+        await syncBackgroundTaskRegistration(shouldEnable);
+      } catch {
+        // Background registration is best effort.
+      }
+    }, 4000);
 
     const run = async () => {
       if (busyRef.current) return;
@@ -31,15 +36,16 @@ export default function PcAutoBackupRunner() {
       }
     };
 
-    timer = setTimeout(run, 2500);
+    timer = setTimeout(run, 3000);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         clearTimeout(timer);
-        timer = setTimeout(run, 1200);
+        timer = setTimeout(run, 1500);
       }
     });
 
     return () => {
+      clearTimeout(bgTimer);
       clearTimeout(timer);
       sub.remove();
     };
