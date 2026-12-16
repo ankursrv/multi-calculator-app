@@ -13,7 +13,9 @@ const DOWNLOAD_CACHE_FOLDER = `${CACHE_BASE}pc-drive-preview/`;
 const CONNECTION_KEY = '@pc_backup_connection_v1';
 const DONE_KEY = '@pc_backup_done_v1';
 const DEVICE_ID_KEY = '@pc_backup_device_id_v1';
+const DEVICE_NAME_KEY = '@pc_backup_device_name_v1';
 const PREFS_KEY = '@pc_backup_prefs_v1';
+const VALID_APP_IDS = new Set(['pc-cloud-backup', 'pc-claude-backup']);
 const MAX_DONE = 25000;
 const CONNECT_TIMEOUT_MS = 5000;
 const MIN_UPLOAD_TIMEOUT_MS = 20000;
@@ -185,14 +187,49 @@ export function isItemBackedUp(item, connection, doneMap) {
 
 export function getDeviceName() {
   try {
-    const name = String(Constants.deviceName || '').trim();
-    if (name) return name;
+    const raw = String(Constants.deviceName || '').trim();
+    const brandRaw = String(Platform.constants?.Brand || Platform.constants?.Manufacturer || '').trim();
+    const modelRaw = String(Platform.constants?.Model || '').trim();
+    const brand = brandRaw ? brandRaw.charAt(0).toUpperCase() + brandRaw.slice(1) : '';
+    const isGeneric = !raw || /^(android phone|phone|iphone|localhost|unknown)$/i.test(raw);
+    if (!isGeneric) {
+      if (brand && !raw.toLowerCase().includes(brand.toLowerCase())) {
+        return `${brand} ${raw}`.slice(0, 50);
+      }
+      return raw.slice(0, 50);
+    }
+    if (brand || modelRaw) {
+      const combined = modelRaw && brand && modelRaw.toLowerCase().startsWith(brand.toLowerCase())
+        ? modelRaw
+        : [brand, modelRaw].filter(Boolean).join(' ');
+      if (combined) return combined.slice(0, 50);
+    }
   } catch {
     // fall through
   }
   if (Platform.OS === 'android') return 'Android Phone';
   if (Platform.OS === 'ios') return 'iPhone';
   return 'Phone';
+}
+
+export async function loadDeviceName() {
+  try {
+    const saved = await AsyncStorage.getItem(DEVICE_NAME_KEY);
+    if (saved && saved.trim()) return saved.trim().slice(0, 50);
+  } catch {
+    // fall through
+  }
+  return getDeviceName();
+}
+
+export async function saveDeviceName(name) {
+  const clean = String(name || '').trim().slice(0, 50) || getDeviceName();
+  try {
+    await AsyncStorage.setItem(DEVICE_NAME_KEY, clean);
+  } catch {
+    // non-fatal
+  }
+  return clean;
 }
 
 async function fetchJsonWithTimeout(url, options, { signal, timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
@@ -228,7 +265,7 @@ export async function pairDesktop(url, pairCode, { hostUrl = '', signal, timeout
   if (!cleanCode) throw new Error('Enter the 6 digit pair code.');
 
   const deviceId = await getDeviceId();
-  const deviceName = getDeviceName();
+  const deviceName = await loadDeviceName();
   const candidates = [cleanUrl, ...(cleanHostUrl && cleanHostUrl !== cleanUrl ? [cleanHostUrl] : [])];
 
   let lastErr = null;
@@ -257,7 +294,7 @@ export async function pairDesktop(url, pairCode, { hostUrl = '', signal, timeout
       if (res.status === 401) throw new Error('Pair code is wrong. Check the code shown on the PC app.');
       if (!res.ok) throw new Error('PC app did not answer.');
       const info = await res.json();
-      if (!info || info.app !== 'pc-cloud-backup') {
+      if (!info || !VALID_APP_IDS.has(info.app)) {
         throw new Error('This is not the PC Cloud Backup app.');
       }
       return {
@@ -326,7 +363,7 @@ export async function connectDesktop(connOrUrl, pairCodeOrOpts, maybeOpts) {
       } catch {
         throw new Error('PC app sent a bad answer.');
       }
-      if (!info || info.app !== 'pc-cloud-backup') {
+      if (!info || !VALID_APP_IDS.has(info.app)) {
         throw new Error('This is not the PC Cloud Backup app.');
       }
       if (conn.serverId && info.serverId && conn.serverId !== info.serverId) {
@@ -648,10 +685,11 @@ export async function autoBackup({ items, connection, onProgress } = {}) {
     return { skipped: true, reason: 'up-to-date', total: list.length, uploaded: 0, skippedCount: 0, failed: 0 };
   }
 
+  const activeDevice = await loadDeviceName();
   const result = await backupItems({
     connection: live,
     items: pending,
-    deviceName: getDeviceName(),
+    deviceName: activeDevice,
     onProgress: (p) => {
       if (typeof onProgress === 'function') {
         onProgress({ ...p, pending: pending.length, totalAll: list.length });
@@ -673,11 +711,12 @@ export async function autoBackup({ items, connection, onProgress } = {}) {
 
 // ---- Two-way PC Drive browsing & restore ----
 
-export async function fetchPcFiles(connection, { q = '', category = 'all', offset = 0, limit = 120, signal } = {}) {
+export async function fetchPcFiles(connection, { q = '', category = 'all', device = '', offset = 0, limit = 120, signal } = {}) {
   if (!connection?.url) throw new Error('PC is not connected.');
   const params = new URLSearchParams({
     q: String(q || ''),
     category: String(category || 'all'),
+    device: String(device || ''),
     offset: String(offset),
     limit: String(limit),
   });

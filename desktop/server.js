@@ -274,17 +274,27 @@ function createBackupServer({
     const files = Object.values(index.files);
     const bytes = files.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
     const categories = {};
+    const deviceStats = {};
     files.forEach((file) => {
       const cat = file.category || 'other';
       if (!categories[cat]) categories[cat] = { count: 0, bytes: 0 };
       categories[cat].count += 1;
       categories[cat].bytes += Number(file.size) || 0;
+
+      const dev = file.device || 'Phone';
+      if (!deviceStats[dev]) deviceStats[dev] = { count: 0, bytes: 0, lastBackup: 0 };
+      deviceStats[dev].count += 1;
+      deviceStats[dev].bytes += Number(file.size) || 0;
+      if ((Number(file.savedAt) || 0) > deviceStats[dev].lastBackup) {
+        deviceStats[dev].lastBackup = Number(file.savedAt) || 0;
+      }
     });
     return {
       files: files.length,
       bytes,
       lastBackup: index.recent[0]?.savedAt || 0,
       categories,
+      devices: deviceStats,
     };
   }
 
@@ -614,6 +624,7 @@ function createBackupServer({
       total: all.length,
       totalBytes: stats.bytes,
       categories: stats.categories,
+      devices: Object.keys(stats.devices),
       disk: diskStats,
       files: slice,
     });
@@ -830,8 +841,12 @@ function createBackupServer({
     return state();
   }
 
-  function listFilesLocal({ q = '', category = 'all', limit = 200 } = {}) {
+  function listFilesLocal({ q = '', category = 'all', device = '', limit = 200 } = {}) {
     let all = Object.values(index.files).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+    const deviceNames = Array.from(new Set(all.map((f) => f.device || 'Phone'))).sort();
+    if (device) {
+      all = all.filter((f) => (f.device || 'Phone') === device);
+    }
     if (category && category !== 'all') {
       all = all.filter((f) => String(f.category || '').toLowerCase() === String(category).toLowerCase());
     }
@@ -844,7 +859,7 @@ function createBackupServer({
           String(f.device || '').toLowerCase().includes(query)
       );
     }
-    return { total: all.length, files: all.slice(0, limit) };
+    return { total: all.length, devices: deviceNames, files: all.slice(0, limit) };
   }
 
   return {

@@ -536,6 +536,30 @@ h2 {
   margin-top: 2px;
 }
 
+.device-folder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.device-folder-meta {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.device-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  vertical-align: middle;
+}
+
 .settings-card .toggle-row {
   display: flex;
   align-items: center;

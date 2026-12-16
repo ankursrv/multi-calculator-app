@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
     return () => ipcRenderer.removeListener('update-status', listener);
   },
   openFolder: () => ipcRenderer.invoke('open-folder'),
+  openDeviceFolder: (deviceName) => ipcRenderer.invoke('open-device-folder', deviceName),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   regenerateCode: () => ipcRenderer.invoke('regenerate-code'),
   setWatermark: (enabled) => ipcRenderer.invoke('set-watermark', enabled),

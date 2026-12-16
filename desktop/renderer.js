@@ -18,8 +18,12 @@ const qrPlaceholder = document.getElementById('qrPlaceholder');
 const devicesList = document.getElementById('devicesList');
 const devicesEmpty = document.getElementById('devicesEmpty');
 const devicesCount = document.getElementById('devicesCount');
+const deviceFoldersList = document.getElementById('deviceFoldersList');
+const deviceFoldersEmpty = document.getElementById('deviceFoldersEmpty');
+const deviceFoldersCount = document.getElementById('deviceFoldersCount');
 
 const driveSearch = document.getElementById('driveSearch');
+const driveDevices = document.getElementById('driveDevices');
 const driveCats = document.getElementById('driveCats');
 const driveSummary = document.getElementById('driveSummary');
 const driveList = document.getElementById('driveList');
@@ -35,6 +39,7 @@ const updateStatusText = document.getElementById('updateStatusText');
 
 let currentState = null;
 let driveCategory = 'all';
+let driveDevice = '';
 let toastTimer = null;
 let lastQrKey = '';
 let lastDriveFileCount = -1;
@@ -154,6 +159,37 @@ function renderDevices(devices) {
   });
 }
 
+function renderDeviceFolders(deviceStats) {
+  deviceFoldersList.textContent = '';
+  const entries = Object.entries(deviceStats || {});
+  deviceFoldersEmpty.style.display = entries.length ? 'none' : 'block';
+  deviceFoldersCount.textContent = `${entries.length} folder${entries.length === 1 ? '' : 's'}`;
+  entries.forEach(([devName, info]) => {
+    const card = document.createElement('div');
+    card.className = 'breakdown-item device-folder-card';
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = devName;
+    const val = document.createElement('strong');
+    val.textContent = `${info.count} files · ${formatSize(info.bytes)}`;
+    const meta = document.createElement('span');
+    meta.className = 'device-folder-meta';
+    meta.textContent = info.lastBackup ? `Last: ${formatDate(info.lastBackup)}` : '';
+    const openBtn = document.createElement('button');
+    openBtn.className = 'btn small';
+    openBtn.textContent = 'Open folder';
+    openBtn.addEventListener('click', async () => {
+      const res = await window.desktop.openDeviceFolder(devName);
+      if (!res?.ok) showToast(res?.error || 'Could not open device folder');
+    });
+    card.appendChild(label);
+    card.appendChild(val);
+    if (info.lastBackup) card.appendChild(meta);
+    card.appendChild(openBtn);
+    deviceFoldersList.appendChild(card);
+  });
+}
+
 function renderRecent(recent) {
   recentList.textContent = '';
   const list = Array.isArray(recent) ? recent : [];
@@ -167,6 +203,12 @@ function renderRecent(recent) {
     const name = document.createElement('div');
     name.className = 'recent-name';
     name.textContent = file.name || 'file';
+    if (file.device) {
+      const badge = document.createElement('span');
+      badge.className = 'device-badge';
+      badge.textContent = file.device;
+      name.appendChild(badge);
+    }
     const meta = document.createElement('div');
     meta.className = 'recent-meta';
     meta.textContent = `${file.path || file.category || 'other'} · ${formatDate(file.savedAt)}`;
@@ -226,12 +268,36 @@ function renderStorage(state) {
   });
 }
 
+function renderDriveDevicePills(devices) {
+  driveDevices.textContent = '';
+  const list = Array.isArray(devices) ? devices : [];
+  if (list.length <= 1) {
+    driveDevices.classList.add('hidden');
+    if (driveDevice && !list.includes(driveDevice)) driveDevice = '';
+    return;
+  }
+  driveDevices.classList.remove('hidden');
+  const options = [{ id: '', label: 'All Phones' }, ...list.map((d) => ({ id: d, label: d }))];
+  options.forEach((opt) => {
+    const btn = document.createElement('button');
+    btn.className = `cat-pill${driveDevice === opt.id ? ' active' : ''}`;
+    btn.textContent = opt.label;
+    btn.addEventListener('click', () => {
+      driveDevice = opt.id;
+      refreshDrive();
+    });
+    driveDevices.appendChild(btn);
+  });
+}
+
 async function refreshDrive() {
   const res = await window.desktop.listFiles({
     q: driveSearch.value || '',
     category: driveCategory,
+    device: driveDevice,
     limit: 200,
   });
+  renderDriveDevicePills(res?.devices || []);
   const files = res?.files || [];
   driveSummary.textContent = `Showing ${files.length} of ${res?.total || 0} backed-up files`;
   driveList.textContent = '';
@@ -244,6 +310,12 @@ async function refreshDrive() {
     const name = document.createElement('div');
     name.className = 'recent-name';
     name.textContent = file.name || 'file';
+    if (file.device) {
+      const badge = document.createElement('span');
+      badge.className = 'device-badge';
+      badge.textContent = file.device;
+      name.appendChild(badge);
+    }
     const meta = document.createElement('div');
     meta.className = 'recent-meta';
     meta.textContent = `${file.device || 'Phone'} / ${file.sub || file.category} · ${formatDate(file.savedAt)}`;
@@ -303,6 +375,7 @@ function render(state) {
   watermarkToggle.checked = !!currentState.watermarkEnabled;
 
   renderAddresses(currentState.addresses || []);
+  renderDeviceFolders(currentState.stats?.devices || {});
   renderDevices(currentState.pairedDevices || []);
   renderRecent(currentState.recent || []);
   renderStorage(currentState);

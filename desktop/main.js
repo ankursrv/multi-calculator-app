@@ -329,6 +329,13 @@ if (!gotLock) {
       return { ok: !err, error: err || '' };
     });
 
+    ipcMain.handle('open-device-folder', async (_event, deviceName) => {
+      const target = resolveInsideReceiveDir(deviceName);
+      if (!target || !fs.existsSync(target)) return { ok: false, error: 'Device folder not created yet.' };
+      const err = await shell.openPath(target);
+      return { ok: !err, error: err || '' };
+    });
+
     ipcMain.handle('choose-folder', async () => {
       if (!backupServer) return { ok: false, error: 'Server is not ready.' };
       const res = await dialog.showOpenDialog(mainWindow, {

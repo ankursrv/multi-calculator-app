@@ -121,6 +121,8 @@ async function main() {
   });
   assert.strictEqual(listRes.status, 200);
   assert.strictEqual(listRes.json.total, 2, 'two files match query');
+  assert.strictEqual(listRes.json.devices.includes('TestPhone'), true, 'device list includes TestPhone');
+  assert.strictEqual(server.getState().stats.devices.TestPhone.count, 2, 'per-device stats match');
 
   const dlRes = await request(`${base}/api/download?path=${encodeURIComponent('TestPhone/pdf/Picked/notes.txt')}`, {
     headers: { 'x-device-token': token },

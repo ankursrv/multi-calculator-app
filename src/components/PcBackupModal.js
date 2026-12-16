@@ -19,16 +19,17 @@ import {
   clearConnection,
   connectDesktop,
   DEFAULT_BACKUP_PREFS,
-  getDeviceName,
   isItemBackedUp,
   itemSignature,
   loadBackupPrefs,
   loadConnection,
+  loadDeviceName,
   loadDoneMap,
   normalizeServerUrl,
   pairDesktop,
   saveBackupPrefs,
   saveConnection,
+  saveDeviceName,
   saveDoneMap,
 } from '../lib/pcBackup';
 import { syncBackgroundTaskRegistration } from '../lib/pcBackgroundTask';
@@ -46,6 +47,8 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
   const [scope, setScope] = useState('pending'); // 'pending' | 'all'
   const [doneMap, setDoneMap] = useState({});
   const [prefs, setPrefs] = useState(DEFAULT_BACKUP_PREFS);
+  const [deviceName, setDeviceName] = useState('');
+  const [deviceSavedHint, setDeviceSavedHint] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const abortRef = useRef(null);
@@ -65,14 +68,17 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
       setProgress(null);
       setResult(null);
       setScannerOpen(false);
-      const [saved, done, loadedPrefs] = await Promise.all([
+      setDeviceSavedHint(false);
+      const [saved, done, loadedPrefs, loadedDeviceName] = await Promise.all([
         loadConnection(),
         loadDoneMap(),
         loadBackupPrefs(),
+        loadDeviceName(),
       ]);
       if (!active) return;
       setDoneMap(done || {});
       setPrefs(loadedPrefs || DEFAULT_BACKUP_PREFS);
+      setDeviceName(loadedDeviceName || '');
       if (saved && saved.url) {
         setUrl(saved.url);
         setCode(saved.pairCode || '');
@@ -150,6 +156,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
     abortRef.current = controller;
     setBusy(true);
     try {
+      await saveDeviceName(deviceName);
       const res = await pairDesktop(cleanUrl, String(targetCode).trim(), {
         hostUrl,
         signal: controller.signal,
@@ -232,11 +239,12 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
       if (controller.signal.aborted) return;
       setInfo(live);
 
+      const activeName = await saveDeviceName(deviceName);
       const done = await loadDoneMap();
       const res = await backupItems({
         connection: live,
         items: targetList,
-        deviceName: getDeviceName(),
+        deviceName: activeName,
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
         onItemDone: (item) => {
@@ -347,6 +355,20 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                   editable={!busy}
                 />
 
+                <Text style={[styles.label, { marginTop: 12 }]}>Phone folder name on PC</Text>
+                <TextInput
+                  style={styles.input}
+                  value={deviceName}
+                  onChangeText={(v) => {
+                    setDeviceName(v);
+                    setDeviceSavedHint(false);
+                  }}
+                  placeholder="e.g. Vivo V29 or Oppo Reno"
+                  placeholderTextColor="#475569"
+                  maxLength={50}
+                  editable={!busy}
+                />
+
                 <TouchableOpacity
                   style={[styles.primaryBtn, busy && styles.btnDisabled]}
                   onPress={onConnect}
@@ -381,6 +403,39 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                   <Text style={styles.connectedMeta} numberOfLines={2}>
                     {info.receiveDir || 'PC backup folder'}
                   </Text>
+                </View>
+
+                <View style={styles.deviceRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Phone folder name on PC</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={deviceName}
+                      onChangeText={(v) => {
+                        setDeviceName(v);
+                        setDeviceSavedHint(false);
+                      }}
+                      placeholder="e.g. Vivo V29 or Oppo Reno"
+                      placeholderTextColor="#475569"
+                      maxLength={50}
+                      editable={!busy}
+                    />
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.saveNameBtn, busy && styles.btnDisabled]}
+                    onPress={async () => {
+                      const savedName = await saveDeviceName(deviceName);
+                      setDeviceName(savedName);
+                      setDeviceSavedHint(true);
+                      if (info?.url && info?.pairCode) {
+                        pairDesktop(info.url, info.pairCode, { hostUrl: info.hostUrl || '' }).catch(() => {});
+                      }
+                    }}
+                    activeOpacity={0.85}
+                    disabled={busy}
+                  >
+                    <Text style={styles.saveNameBtnText}>{deviceSavedHint ? 'Saved' : 'Save'}</Text>
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.scopeRow}>
@@ -654,6 +709,16 @@ const styles = StyleSheet.create({
   },
   switchBtn: { marginTop: 14 },
   ghostBtnText: { color: '#7DD3FC', fontSize: 12, fontWeight: '800' },
+  deviceRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 12 },
+  saveNameBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 11,
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.45)',
+  },
+  saveNameBtnText: { color: '#7DD3FC', fontSize: 12, fontWeight: '800' },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',

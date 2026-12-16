@@ -30,10 +30,10 @@ import {
   deletePcFile,
   downloadPcFileToCache,
   fetchPcFiles,
-  getDeviceName,
   isItemBackedUp,
   itemSignature,
   loadConnection,
+  loadDeviceName,
   loadDoneMap,
   pcDownloadUrl,
   saveConnection,
@@ -247,6 +247,8 @@ export default function PhoneStorageScreen({ onBack }) {
 
   // PC Drive browser state
   const [driveFiles, setDriveFiles] = useState([]);
+  const [driveDevices, setDriveDevices] = useState([]);
+  const [driveDevice, setDriveDevice] = useState('');
   const [driveTotal, setDriveTotal] = useState(0);
   const [driveBytes, setDriveBytes] = useState(0);
   const [driveQuery, setDriveQuery] = useState('');
@@ -335,10 +337,11 @@ export default function PhoneStorageScreen({ onBack }) {
   }, []);
 
   const loadDriveFiles = useCallback(
-    async (connOverride, qVal = driveQuery, catVal = driveCat) => {
+    async (connOverride, qVal = driveQuery, catVal = driveCat, devVal = driveDevice) => {
       const conn = connOverride || savedConn;
       if (!conn || !conn.url) {
         setDriveFiles([]);
+        setDriveDevices([]);
         setDriveTotal(0);
         setDriveBytes(0);
         setDriveError('Connect your PC first to browse backed-up files.');
@@ -347,16 +350,17 @@ export default function PhoneStorageScreen({ onBack }) {
       setDriveLoading(true);
       setDriveError('');
       try {
-        const res = await fetchPcFiles(conn, { q: qVal, category: catVal, limit: 240 });
+        const res = await fetchPcFiles(conn, { q: qVal, category: catVal, device: devVal, limit: 240 });
         if (!mountedRef.current) return;
         const mapped = (res.files || []).map((f) => ({
           ...f,
           key: `pc-${f.path}`,
           source: 'pc',
           uri: pcDownloadUrl(conn, f.path),
-          album: f.sub || f.device || 'PC',
+          album: [f.device, f.sub].filter(Boolean).join(' / ') || 'PC',
         }));
         setDriveFiles(mapped);
+        setDriveDevices(Array.isArray(res.devices) ? res.devices : []);
         setDriveTotal(res.total || mapped.length);
         setDriveBytes(res.totalBytes || 0);
       } catch (err) {
@@ -367,7 +371,7 @@ export default function PhoneStorageScreen({ onBack }) {
         if (mountedRef.current) setDriveLoading(false);
       }
     },
-    [savedConn, driveQuery, driveCat]
+    [savedConn, driveQuery, driveCat, driveDevice]
   );
 
   useEffect(() => {
@@ -520,7 +524,8 @@ export default function PhoneStorageScreen({ onBack }) {
     }
     setPreviewActionBusy(true);
     try {
-      const res = await uploadItem(savedConn, savedConn.pairCode, item, getDeviceName());
+      const activeDevice = await loadDeviceName();
+      const res = await uploadItem(savedConn, savedConn.pairCode, item, activeDevice);
       const nextDone = { ...doneMap, [itemSignature(item, savedConn)]: Date.now() };
       await saveDoneMap(nextDone);
       if (mountedRef.current) setDoneMap(nextDone);
@@ -1065,18 +1070,47 @@ export default function PhoneStorageScreen({ onBack }) {
               style={styles.driveSearchInput}
               value={driveQuery}
               onChangeText={setDriveQuery}
-              onSubmitEditing={() => loadDriveFiles(savedConn, driveQuery, driveCat)}
+              onSubmitEditing={() => loadDriveFiles(savedConn, driveQuery, driveCat, driveDevice)}
               placeholder="Search files stored on PC..."
               placeholderTextColor="#64748B"
               returnKeyType="search"
             />
             <TouchableOpacity
               style={styles.driveSearchBtn}
-              onPress={() => loadDriveFiles(savedConn, driveQuery, driveCat)}
+              onPress={() => loadDriveFiles(savedConn, driveQuery, driveCat, driveDevice)}
             >
               <Ionicons name="search" size={17} color="#0B1220" />
             </TouchableOpacity>
           </View>
+
+          {driveDevices.length > 1 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.chipScroll}
+              contentContainerStyle={styles.catRow}
+            >
+              {['', ...driveDevices].map((dev) => {
+                const active = driveDevice === dev;
+                return (
+                  <TouchableOpacity
+                    key={dev || 'all-phones'}
+                    style={[styles.catChip, active && styles.catChipActive]}
+                    onPress={() => {
+                      setDriveDevice(dev);
+                      loadDriveFiles(savedConn, driveQuery, driveCat, dev);
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="phone-portrait-outline" size={12} color={active ? '#0B1220' : '#94A3B8'} />
+                    <Text style={[styles.catChipText, active && styles.catChipTextActive]}>
+                      {dev || 'All Phones'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : null}
 
           <ScrollView
             horizontal
@@ -1092,7 +1126,7 @@ export default function PhoneStorageScreen({ onBack }) {
                   style={[styles.catChip, active && styles.catChipActive]}
                   onPress={() => {
                     setDriveCat(cat.id);
-                    loadDriveFiles(savedConn, driveQuery, cat.id);
+                    loadDriveFiles(savedConn, driveQuery, cat.id, driveDevice);
                   }}
                   activeOpacity={0.85}
                 >

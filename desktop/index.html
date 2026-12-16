@@ -109,6 +109,20 @@
         <section class="card">
           <div class="card-head">
             <div>
+              <span class="eyebrow">Phone folders</span>
+              <h2>Backups by device</h2>
+            </div>
+            <span id="deviceFoldersCount" class="muted">0 folders</span>
+          </div>
+          <div id="deviceFoldersEmpty" class="empty">
+            Each phone automatically gets its own folder (e.g. Vivo, Oppo). Back up a phone to see its folder here.
+          </div>
+          <div id="deviceFoldersList" class="breakdown-grid"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
               <span class="eyebrow">Paired phones</span>
               <h2>Trusted devices</h2>
             </div>
@@ -144,6 +158,7 @@
             />
             <button id="refreshDriveBtn" class="btn">Refresh</button>
           </div>
+          <div id="driveDevices" class="cat-pills hidden"></div>
           <div id="driveCats" class="cat-pills">
             <button class="cat-pill active" data-cat="all">All</button>
             <button class="cat-pill" data-cat="photo">Photos</button>
