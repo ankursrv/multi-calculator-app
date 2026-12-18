@@ -1,6 +1,6 @@
 {
   "name": "pc-cloud-backup",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "PC Cloud Backup - phone files backup to this PC.",
   "main": "main.js",
   "private": true,
@@ -22,6 +22,7 @@
       "main.js",
       "preload.js",
       "server.js",
+      "routerplus.js",
       "watermark.js",
       "index.html",
       "styles.css",
