@@ -4,6 +4,8 @@ import {
   View,
   Text,
   TouchableOpacity,
+  Animated,
+  Easing,
   FlatList,
   Image,
   ActivityIndicator,
@@ -20,9 +22,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
-import ScreenHeader from '../components/ScreenHeader';
+import { ClayCyanSurface, ClayInset, ClaySurface } from '../components/ClayBox';
+import { LinearGradient } from 'expo-linear-gradient';
 import PcBackupModal from '../components/PcBackupModal';
-import { Colors } from '../theme/colors';
+import PcSyncPill, { PcDeviceIcon, PhoneDeviceIcon } from '../components/PcSyncPill';
 import { HIT_SLOP } from '../theme/touch';
 import {
   authHeaders,
@@ -31,13 +34,14 @@ import {
   downloadPcFileToCache,
   fetchPcFiles,
   isItemBackedUp,
-  itemSignature,
   loadConnection,
   loadDeviceName,
   loadDoneMap,
+  markItemBackedUp,
   pcDownloadUrl,
   saveConnection,
   saveDoneMap,
+  subscribeBackupActivity,
   uploadItem,
 } from '../lib/pcBackup';
 import {
@@ -56,6 +60,7 @@ import {
   loadHidden,
   hideItem,
   clearHidden,
+  dedupePhoneItems,
   countByCategory,
   filterByCategory,
   isVisual,
@@ -69,6 +74,7 @@ import {
 const NUM_COLUMNS = 3;
 
 function buildPdfHtml(base64) {
+  const safeBase64 = String(base64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -94,7 +100,7 @@ function buildPdfHtml(base64) {
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   } catch (e) {}
-  var raw = '${base64}';
+  var raw = '${safeBase64}';
   function toBytes(b64) {
     var bin = atob(b64);
     var len = bin.length;
@@ -175,41 +181,48 @@ function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
 
   return (
     <TouchableOpacity
-      style={[styles.tile, { width: size, height: size }]}
+      style={{ width: size, height: size }}
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
-      activeOpacity={0.8}
+      activeOpacity={0.82}
       accessibilityRole="button"
       accessibilityLabel={item.name}
     >
-      {source ? (
-        <Image source={source} style={styles.tileImage} resizeMode="cover" />
-      ) : (
-        <View style={styles.tileIconWrap}>
-          <MaterialCommunityIcons
-            name={iconForCategory(item.category)}
-            size={28}
-            color={colorForCategory(item.category)}
-          />
-          <Text style={styles.tileName} numberOfLines={2}>
-            {item.name}
-          </Text>
-        </View>
-      )}
+      <ClaySurface
+        small
+        radius={22}
+        wrapperStyle={{ width: size, height: size }}
+        style={styles.tileInner}
+      >
+        {source ? (
+          <Image source={source} style={styles.tileImage} resizeMode="cover" />
+        ) : (
+          <View style={styles.tileIconWrap}>
+            <MaterialCommunityIcons
+              name={iconForCategory(item.category)}
+              size={30}
+              color={colorForCategory(item.category)}
+            />
+            <Text style={styles.tileName} numberOfLines={1}>
+              {item.name}
+            </Text>
+          </View>
+        )}
 
-      {item.category === 'video' ? (
-        <View style={styles.videoBadge}>
-          <Ionicons name="play" size={10} color="#FFFFFF" />
-          {item.duration ? <Text style={styles.videoBadgeText}>{item.duration}</Text> : null}
-        </View>
-      ) : null}
+        {item.category === 'video' ? (
+          <View style={styles.videoBadge}>
+            <Ionicons name="play" size={10} color="#FFFFFF" />
+            {item.duration ? <Text style={styles.videoBadgeText}>{item.duration}</Text> : null}
+          </View>
+        ) : null}
 
-      {backedUp ? (
-        <View style={styles.syncedBadge}>
-          <Ionicons name="cloud-done" size={11} color="#06281E" />
-        </View>
-      ) : null}
+        {backedUp ? (
+          <View style={styles.syncedBadge}>
+            <Ionicons name="cloud" size={11} color="#FFFFFF" />
+          </View>
+        ) : null}
+      </ClaySurface>
     </TouchableOpacity>
   );
 }
@@ -237,6 +250,7 @@ export default function PhoneStorageScreen({ onBack }) {
   const [previewActionBusy, setPreviewActionBusy] = useState(false);
 
   const [pcStatus, setPcStatus] = useState({ state: 'checking', hostName: '', url: '' });
+  const [syncActivity, setSyncActivity] = useState({ active: false, fileName: '', current: 0, total: 0 });
   const [savedConn, setSavedConn] = useState(null);
   const [doneMap, setDoneMap] = useState({});
   const [gridWidth, setGridWidth] = useState(0);
@@ -244,6 +258,17 @@ export default function PhoneStorageScreen({ onBack }) {
   const [permDismissed, setPermDismissed] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [tabRowWidth, setTabRowWidth] = useState(0);
+  const [tabSlide] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    Animated.timing(tabSlide, {
+      toValue: activeTab === 'drive' ? 1 : 0,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [activeTab, tabSlide]);
 
   // PC Drive browser state
   const [driveFiles, setDriveFiles] = useState([]);
@@ -261,8 +286,12 @@ export default function PhoneStorageScreen({ onBack }) {
 
   useEffect(() => {
     mountedRef.current = true;
+    const unsubActivity = subscribeBackupActivity((act) => {
+      if (mountedRef.current) setSyncActivity(act);
+    });
     return () => {
       mountedRef.current = false;
+      unsubActivity();
     };
   }, []);
 
@@ -338,7 +367,7 @@ export default function PhoneStorageScreen({ onBack }) {
 
   const loadDriveFiles = useCallback(
     async (connOverride, qVal = driveQuery, catVal = driveCat, devVal = driveDevice) => {
-      const conn = connOverride || savedConn;
+      const conn = connOverride || savedConn || (await loadConnection());
       if (!conn || !conn.url) {
         setDriveFiles([]);
         setDriveDevices([]);
@@ -447,7 +476,7 @@ export default function PhoneStorageScreen({ onBack }) {
             setPreviewPdfError('This PDF could not be previewed.');
           }
         } finally {
-          if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+          if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => { });
           if (mountedRef.current && previewTokenRef.current === token) setPreviewPdfLoading(false);
         }
       })();
@@ -472,7 +501,7 @@ export default function PhoneStorageScreen({ onBack }) {
             setPreviewTextError('File content could not be read.');
           }
         } finally {
-          if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+          if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => { });
           if (mountedRef.current && previewTokenRef.current === token) setPreviewTextLoading(false);
         }
       })();
@@ -497,6 +526,7 @@ export default function PhoneStorageScreen({ onBack }) {
     if (!item || previewActionBusy) return;
     setPreviewActionBusy(true);
     let tempUri = '';
+    let sharedOk = false;
     try {
       let shareUri = '';
       if (item.source === 'pc') {
@@ -507,11 +537,24 @@ export default function PhoneStorageScreen({ onBack }) {
         shareUri = readable.uri;
         tempUri = readable.temp ? readable.uri : '';
       }
-      await Sharing.shareAsync(shareUri);
+      await Sharing.shareAsync(shareUri, {
+        mimeType: isPdfFile(item) ? 'application/pdf' : undefined,
+        dialogTitle: item.name || 'Open file',
+      });
+      sharedOk = true;
     } catch (err) {
       Alert.alert('Could not open file', err?.message || 'Try again.');
     } finally {
-      if (tempUri) FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+      if (tempUri) {
+        if (sharedOk) {
+          // Keep cached copy briefly so external PDF/viewer apps can finish reading it.
+          setTimeout(() => {
+            FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => { });
+          }, 60000);
+        } else {
+          FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => { });
+        }
+      }
       if (mountedRef.current) setPreviewActionBusy(false);
     }
   };
@@ -526,7 +569,8 @@ export default function PhoneStorageScreen({ onBack }) {
     try {
       const activeDevice = await loadDeviceName();
       const res = await uploadItem(savedConn, savedConn.pairCode, item, activeDevice);
-      const nextDone = { ...doneMap, [itemSignature(item, savedConn)]: Date.now() };
+      const nextDone = { ...doneMap };
+      markItemBackedUp(nextDone, item, savedConn);
       await saveDoneMap(nextDone);
       if (mountedRef.current) setDoneMap(nextDone);
       Alert.alert('Backed up', res?.skipped ? 'Already saved on PC.' : 'Saved to your PC.');
@@ -595,6 +639,7 @@ export default function PhoneStorageScreen({ onBack }) {
         const seen = new Set(prev.map((i) => i.key));
         return [...res.items.filter((i) => !seen.has(i.key)), ...prev];
       });
+      setCategory((prev) => (prev === 'pending' ? 'pending' : 'all'));
     } else if (res.reason && res.reason !== 'cancelled') {
       setError('Gallery did not open. Try again.');
     }
@@ -609,6 +654,7 @@ export default function PhoneStorageScreen({ onBack }) {
         const seen = new Set(prev.map((i) => i.key));
         return [...res.items.filter((i) => !seen.has(i.key)), ...prev];
       });
+      setCategory((prev) => (prev === 'pending' ? 'pending' : 'all'));
     } else if (res.reason && res.reason !== 'cancelled') {
       setError('Files could not be picked. Try again.');
     }
@@ -687,7 +733,7 @@ export default function PhoneStorageScreen({ onBack }) {
 
   const allItems = useMemo(() => {
     const hideSet = new Set(hidden);
-    return [...picked, ...items].filter((item) => !hideSet.has(item.key));
+    return dedupePhoneItems([...picked, ...items]).filter((item) => !hideSet.has(item.key));
   }, [picked, items, hidden]);
 
   const pendingCount = useMemo(() => {
@@ -716,21 +762,48 @@ export default function PhoneStorageScreen({ onBack }) {
   }, [allItems]);
 
   const driveHeaders = useMemo(() => (savedConn ? authHeaders(savedConn) : null), [savedConn]);
-  const tileSize = gridWidth > 0 ? (gridWidth - 8 * 2 - 8 * (NUM_COLUMNS - 1)) / NUM_COLUMNS : 0;
+  const tileSize = gridWidth > 0 ? (gridWidth - 16 * 2 - 12 * (NUM_COLUMNS - 1)) / NUM_COLUMNS : 0;
   const limited = !!(permission && permission.granted && permission.limited);
   const expoGo = !!(permission && permission.status === 'expo-go');
+  const pillState = syncActivity.active
+    ? 'syncing'
+    : pcStatus.state === 'online'
+      ? 'live'
+      : 'offline';
+
+  const renderHeader = (statusLabel, dotColor) => (
+    <View style={styles.clayHeader}>
+      {onBack ? (
+        <TouchableOpacity
+          onPress={onBack}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <ClaySurface small radius={16} style={styles.headerBackBtn}>
+            <Ionicons name="chevron-back" size={20} color="#CBD5E1" />
+          </ClaySurface>
+        </TouchableOpacity>
+      ) : null}
+
+      <ClayCyanSurface radius={18} style={styles.headerAppIcon}>
+        <Ionicons name="folder" size={22} color="#FFFFFF" />
+      </ClayCyanSurface>
+
+      <View style={styles.headerTitleCol}>
+        <Text style={styles.headerTitle} numberOfLines={1}>PC Cloud Storage</Text>
+        <ClayInset radius={999} style={styles.headerSyncBadge}>
+          <View style={[styles.headerSyncDot, { backgroundColor: dotColor }]} />
+          <Text style={styles.headerSyncText} numberOfLines={1}>{statusLabel}</Text>
+        </ClayInset>
+      </View>
+    </View>
+  );
 
   if (!supported()) {
     return (
       <View style={styles.container}>
-        <ScreenHeader
-          title="PC Cloud Storage"
-          subtitle="Phone ki files"
-          icon="folder-multiple"
-          theme="blue"
-          showDrawer={false}
-          onBack={onBack}
-        />
+        {renderHeader('Sirf phone par', '#38BDF8')}
         <View style={styles.centerBox}>
           <MaterialCommunityIcons name="cellphone-off" size={42} color="#475569" />
           <Text style={styles.centerTitle}>Sirf phone par</Text>
@@ -744,162 +817,198 @@ export default function PhoneStorageScreen({ onBack }) {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader
-        title="PC Cloud Storage"
-        subtitle={savedConn ? `${syncedCount}/${allItems.length} synced to PC` : 'Photos · Videos · Docs · PDF'}
-        icon="folder-multiple"
-        theme="blue"
-        showDrawer={false}
-        onBack={onBack}
+      <LinearGradient
+        colors={['rgba(56, 189, 248, 0.09)', 'rgba(99, 102, 241, 0.03)', 'rgba(14, 19, 35, 0)']}
+        locations={[0, 0.45, 1]}
+        style={styles.ambientGlow}
+        pointerEvents="none"
       />
+      {renderHeader(
+        savedConn ? `${syncedCount}/${allItems.length} synced to PC` : 'Photos · Videos · Docs · PDF',
+        pillState === 'offline' ? '#FBBF24' : '#34D399'
+      )}
 
-      {/* PC Connection & Backup Bar */}
-      <View
-        style={[
-          styles.backupBar,
-          pcStatus.state === 'online' && styles.backupBarOnline,
-          pcStatus.state === 'offline' && styles.backupBarOffline,
-        ]}
-      >
-        <View
-          style={[
-            styles.backupBarIcon,
-            pcStatus.state === 'online' && styles.backupBarIconOnline,
-          ]}
-        >
-          <Ionicons
-            name={
-              pcStatus.state === 'online'
-                ? 'cloud-done'
-                : pcStatus.state === 'offline'
-                  ? 'cloud-offline'
-                  : 'cloud-upload-outline'
-            }
-            size={18}
-            color={pcStatus.state === 'online' ? '#34D399' : '#7DD3FC'}
-          />
-        </View>
-        <View style={styles.backupBarText}>
-          <View style={styles.statusLine}>
-            <View
-              style={[
-                styles.statusDot,
-                pcStatus.state === 'online' && styles.statusDotOnline,
-                pcStatus.state === 'offline' && styles.statusDotOffline,
-              ]}
-            />
-            <Text style={styles.backupBarTitle} numberOfLines={1}>
-              {pcStatus.state === 'online'
-                ? `Connected to ${pcStatus.hostName}`
-                : pcStatus.state === 'offline'
-                  ? `${pcStatus.hostName} is offline`
-                  : pcStatus.state === 'checking'
-                    ? 'Checking PC connection...'
-                    : 'Backup to PC'}
+      {/* 1. Connection Status Card (Claymorphism) */}
+      <View style={styles.cardMargin}>
+        <ClaySurface radius={26} style={styles.backupBar}>
+          <View style={styles.backupBarTop}>
+            <PcSyncPill state={pillState} fullWidth />
+            <TouchableOpacity onPress={() => setBackupOpen(true)} activeOpacity={0.85}>
+              <ClayCyanSurface radius={16} style={styles.backupBarBtn}>
+                <Ionicons name="cloud-upload-outline" size={16} color="#04101E" />
+                <Text style={styles.backupBarBtnText}>
+                  {pillState === 'syncing' ? 'Syncing' : pcStatus.state === 'online' ? 'Backup' : 'Connect'}
+                </Text>
+              </ClayCyanSurface>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.backupBarMeta}>
+            <View style={styles.backupBarTitleRow}>
+              <Text style={styles.backupBarTitle} numberOfLines={1}>
+                {pillState === 'syncing'
+                  ? `Syncing${syncActivity.total > 0 ? ` (${syncActivity.current}/${syncActivity.total})` : ''} · ${syncActivity.fileName || 'Uploading...'}`
+                  : pcStatus.state === 'online'
+                    ? `Connected to ${pcStatus.hostName}`
+                    : pcStatus.state === 'offline'
+                      ? `${pcStatus.hostName} is offline`
+                      : pcStatus.state === 'checking'
+                        ? 'Checking PC connection...'
+                        : 'Backup to PC'}
+              </Text>
+              <View
+                style={[
+                  styles.statusDot,
+                  (pillState === 'live' || pillState === 'syncing') && styles.statusDotOnline,
+                  pillState === 'offline' && styles.statusDotOffline,
+                ]}
+              />
+            </View>
+            <Text style={styles.backupBarHint} numberOfLines={1}>
+              {pillState === 'syncing'
+                ? 'Keeping Phone & PC in sync · No duplicate copies'
+                : pcStatus.state === 'online'
+                  ? pendingCount === 0
+                    ? 'All files backed up · Tap Backup to manage'
+                    : `${pendingCount} files waiting · ${pcStatus.url}`
+                  : pcStatus.state === 'offline'
+                    ? 'Open CloudVault PC on your PC (same Wi-Fi).'
+                    : pcStatus.state === 'checking'
+                      ? 'Looking for your saved PC...'
+                      : 'Scan QR or enter PC address to start.'}
             </Text>
           </View>
-          <Text style={styles.backupBarHint} numberOfLines={1}>
-            {pcStatus.state === 'online'
-              ? pendingCount === 0
-                ? 'All files backed up · Tap to manage'
-                : `${pendingCount} files waiting · ${pcStatus.url}`
-              : pcStatus.state === 'offline'
-                ? 'Open PC Cloud Backup on your PC.'
-                : pcStatus.state === 'checking'
-                  ? 'Looking for your saved PC...'
-                  : 'Scan QR or enter PC address to start.'}
-          </Text>
-        </View>
-        <TouchableOpacity
-          style={styles.backupBarBtn}
-          onPress={() => setBackupOpen(true)}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="cloud-upload-outline" size={15} color="#0B1220" />
-          <Text style={styles.backupBarBtnText}>
-            {pcStatus.state === 'online' ? 'Backup' : 'Connect'}
-          </Text>
-        </TouchableOpacity>
+        </ClaySurface>
       </View>
 
-      {/* Top Switch: Phone Files vs PC Drive */}
-      <View style={styles.modeSwitch}>
-        <TouchableOpacity
-          style={[styles.modeBtn, activeTab === 'phone' && styles.modeBtnActive]}
-          onPress={() => setActiveTab('phone')}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="phone-portrait-outline" size={14} color={activeTab === 'phone' ? '#0B1220' : '#94A3B8'} />
-          <Text style={[styles.modeText, activeTab === 'phone' && styles.modeTextActive]}>
-            Phone Files ({allItems.length})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.modeBtn, activeTab === 'drive' && styles.modeBtnActive]}
-          onPress={() => {
-            setActiveTab('drive');
-            loadDriveFiles();
-          }}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="desktop-outline" size={14} color={activeTab === 'drive' ? '#0B1220' : '#94A3B8'} />
-          <Text style={[styles.modeText, activeTab === 'drive' && styles.modeTextActive]}>
-            PC Drive {driveTotal > 0 ? `(${driveTotal})` : ''}
-          </Text>
-        </TouchableOpacity>
+      {/* 2. Segmented Switch: Smooth Sliding Pill (Phone Files vs PC Drive) */}
+      <View style={styles.cardMargin}>
+        <ClayInset radius={999} style={styles.modeSwitch}>
+          <View
+            style={styles.modeSwitchRow}
+            accessibilityRole="tablist"
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              if (w > 0 && Math.abs(w - tabRowWidth) > 1) setTabRowWidth(w);
+            }}
+          >
+            {tabRowWidth > 0 ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.modeSliderWrap,
+                  {
+                    width: (tabRowWidth - 6) / 2,
+                    transform: [
+                      {
+                        translateX: tabSlide.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0, (tabRowWidth - 6) / 2 + 6],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              >
+                <ClayCyanSurface radius={999} wrapperStyle={styles.modeSliderFill} style={styles.modeSliderFill} />
+              </Animated.View>
+            ) : null}
+
+            <TouchableOpacity
+              style={styles.modeBtnWrap}
+              onPress={() => setActiveTab('phone')}
+              activeOpacity={0.85}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeTab === 'phone' }}
+            >
+              <View style={styles.modeBtn}>
+                <PhoneDeviceIcon size={17} tone={activeTab === 'phone' ? 'onCyan' : 'dark'} />
+                <Text style={activeTab === 'phone' ? styles.modeTextActive : styles.modeText}>
+                  Phone Files ({allItems.length})
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modeBtnWrap}
+              onPress={() => {
+                setActiveTab('drive');
+                loadDriveFiles();
+              }}
+              activeOpacity={0.85}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeTab === 'drive' }}
+            >
+              <View style={styles.modeBtn}>
+                <PcDeviceIcon size={17} tone={activeTab === 'drive' ? 'onCyan' : 'dark'} />
+                <Text style={activeTab === 'drive' ? styles.modeTextActive : styles.modeText}>
+                  PC Drive{driveTotal > 0 ? ` (${driveTotal})` : ''}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </ClayInset>
       </View>
 
       {activeTab === 'phone' ? (
         <>
-          {!permDismissed && permission && (limited || expoGo) ? (
-            <View style={styles.permissionBox}>
-              <MaterialCommunityIcons name="information-outline" size={22} color="#7DD3FC" />
-              <View style={styles.permissionBody}>
-                <Text style={styles.permissionTitle}>{limited ? 'Limited photo access' : 'Expo Go mode'}</Text>
-                <Text style={styles.permissionText}>
-                  {limited
-                    ? 'Only selected photos are visible. Tap below to select more.'
-                    : 'Use Add Folder / Files below to pick photos, PDFs or folders.'}
-                </Text>
-                <View style={styles.permissionActions}>
+          {/* 3. Photos Access Permission Card (top-right X aligned cleanly above Allow Access) */}
+          {!permDismissed && permission && (limited || expoGo || !permission.granted) ? (
+            <View style={styles.cardMargin}>
+              <ClaySurface radius={24} style={styles.permissionBox}>
+                <View style={styles.permissionHeaderRow}>
+                  <Text style={styles.permissionTitle} numberOfLines={1}>
+                    {limited
+                      ? 'Limited photo access'
+                      : expoGo
+                        ? 'Expo Go mode'
+                        : 'Allow Photos access'}
+                  </Text>
                   <TouchableOpacity
-                    style={styles.grantBtn}
-                    onPress={limited ? onSelectMore : onPickGallery}
+                    onPress={() => setPermDismissed(true)}
+                    hitSlop={HIT_SLOP}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Dismiss"
+                  >
+                    <ClayInset radius={13} style={styles.permissionDismiss}>
+                      <Ionicons name="close" size={14} color="#BDC8D1" />
+                    </ClayInset>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.permissionBottomRow}>
+                  <Text style={styles.permissionText}>
+                    {limited
+                      ? 'Only selected photos visible. Select more.'
+                      : expoGo
+                        ? 'Pick photos, PDFs or folders below.'
+                        : 'Auto-sync gallery, screenshots & WhatsApp.'}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (busy) return;
+                      if (limited) onSelectMore();
+                      else if (expoGo) onPickGallery();
+                      else if (permission.canAskAgain) onGrantPhotos();
+                      else onOpenSettings();
+                    }}
                     activeOpacity={0.85}
                     disabled={busy}
                   >
-                    <Text style={styles.grantBtnText}>{limited ? 'Select more photos' : 'Pick photos'}</Text>
+                    <ClayCyanSurface radius={14} disabled={busy} style={styles.grantBtn}>
+                      <Text style={styles.grantBtnText}>
+                        {limited
+                          ? 'Select more'
+                          : expoGo
+                            ? 'Pick photos'
+                            : permission.canAskAgain
+                              ? 'Allow Access'
+                              : 'Settings'}
+                      </Text>
+                    </ClayCyanSurface>
                   </TouchableOpacity>
                 </View>
-              </View>
-              <TouchableOpacity onPress={() => setPermDismissed(true)} hitSlop={HIT_SLOP} activeOpacity={0.7}>
-                <Ionicons name="close" size={16} color="#94A3B8" />
-              </TouchableOpacity>
-            </View>
-          ) : !permDismissed && permission && !permission.granted ? (
-            <View style={styles.permissionBox}>
-              <MaterialCommunityIcons name="shield-key-outline" size={22} color="#7DD3FC" />
-              <View style={styles.permissionBody}>
-                <Text style={styles.permissionTitle}>Allow Photos access</Text>
-                <Text style={styles.permissionText}>
-                  Allow Photos &amp; Videos to auto-sync your gallery, screenshots and WhatsApp media.
-                </Text>
-                <View style={styles.permissionActions}>
-                  <TouchableOpacity
-                    style={styles.grantBtn}
-                    onPress={permission.canAskAgain ? onGrantPhotos : onOpenSettings}
-                    activeOpacity={0.85}
-                    disabled={busy}
-                  >
-                    <Text style={styles.grantBtnText}>
-                      {permission.canAskAgain ? 'Allow Access' : 'Open Settings'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-              <TouchableOpacity onPress={() => setPermDismissed(true)} hitSlop={HIT_SLOP} activeOpacity={0.7}>
-                <Ionicons name="close" size={16} color="#94A3B8" />
-              </TouchableOpacity>
+              </ClaySurface>
             </View>
           ) : null}
 
@@ -918,13 +1027,14 @@ export default function PhoneStorageScreen({ onBack }) {
               <Text style={styles.sectionTitle}>Folders &amp; Files</Text>
               <TouchableOpacity
                 onPress={() => setAddMenuOpen(true)}
-                style={styles.addFolderBtn}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
                 hitSlop={HIT_SLOP}
                 disabled={busy}
               >
-                <Ionicons name="add" size={15} color="#7DD3FC" />
-                <Text style={styles.addFolderText}>Add Folder / Files</Text>
+                <ClaySurface small radius={999} style={styles.addFolderBtn}>
+                  <Ionicons name="add" size={15} color="#67E8F9" />
+                  <Text style={styles.addFolderText}>Add Folder / Files</Text>
+                </ClaySurface>
               </TouchableOpacity>
             </View>
 
@@ -989,16 +1099,20 @@ export default function PhoneStorageScreen({ onBack }) {
           >
             {savedConn && pendingCount > 0 ? (
               <TouchableOpacity
-                style={[styles.catChip, category === 'pending' && styles.catChipActive]}
                 onPress={() => setCategory(category === 'pending' ? 'all' : 'pending')}
                 activeOpacity={0.85}
               >
-                <Text style={[styles.catChipText, category === 'pending' && styles.catChipTextActive]}>
-                  Not Backed Up
-                </Text>
-                <Text style={[styles.catChipCount, category === 'pending' && styles.catChipCountActive]}>
-                  {pendingCount}
-                </Text>
+                {category === 'pending' ? (
+                  <ClayCyanSurface radius={999} style={styles.catChipBtn}>
+                    <Text style={styles.catChipTextActive}>Not Backed Up</Text>
+                    <Text style={styles.catChipCountActive}>{pendingCount}</Text>
+                  </ClayCyanSurface>
+                ) : (
+                  <ClayInset radius={999} style={styles.catChipBtn}>
+                    <Text style={styles.catChipText}>Not Backed Up</Text>
+                    <Text style={styles.catChipCount}>{pendingCount}</Text>
+                  </ClayInset>
+                )}
               </TouchableOpacity>
             ) : null}
             {FILE_CATEGORIES.map((cat) => {
@@ -1008,12 +1122,20 @@ export default function PhoneStorageScreen({ onBack }) {
               return (
                 <TouchableOpacity
                   key={cat.id}
-                  style={[styles.catChip, active && styles.catChipActive]}
                   onPress={() => setCategory(cat.id)}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{cat.label}</Text>
-                  <Text style={[styles.catChipCount, active && styles.catChipCountActive]}>{n}</Text>
+                  {active ? (
+                    <ClayCyanSurface radius={999} style={styles.catChipBtn}>
+                      <Text style={styles.catChipTextActive}>{cat.label}</Text>
+                      <Text style={styles.catChipCountActive}>{n}</Text>
+                    </ClayCyanSurface>
+                  ) : (
+                    <ClayInset radius={999} style={styles.catChipBtn}>
+                      <Text style={styles.catChipText}>{cat.label}</Text>
+                      <Text style={styles.catChipCount}>{n}</Text>
+                    </ClayInset>
+                  )}
                 </TouchableOpacity>
               );
             })}
@@ -1026,6 +1148,7 @@ export default function PhoneStorageScreen({ onBack }) {
             </View>
           ) : (
             <FlatList
+              style={styles.gridFlex}
               data={visible}
               keyExtractor={(item) => item.key}
               numColumns={NUM_COLUMNS}
@@ -1034,7 +1157,6 @@ export default function PhoneStorageScreen({ onBack }) {
               onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
               initialNumToRender={24}
               windowSize={7}
-              removeClippedSubviews={Platform.OS === 'android'}
               refreshing={refreshing}
               onRefresh={onRefresh}
               ListEmptyComponent={
@@ -1095,17 +1217,23 @@ export default function PhoneStorageScreen({ onBack }) {
                 return (
                   <TouchableOpacity
                     key={dev || 'all-phones'}
-                    style={[styles.catChip, active && styles.catChipActive]}
                     onPress={() => {
                       setDriveDevice(dev);
                       loadDriveFiles(savedConn, driveQuery, driveCat, dev);
                     }}
                     activeOpacity={0.85}
                   >
-                    <Ionicons name="phone-portrait-outline" size={12} color={active ? '#0B1220' : '#94A3B8'} />
-                    <Text style={[styles.catChipText, active && styles.catChipTextActive]}>
-                      {dev || 'All Phones'}
-                    </Text>
+                    {active ? (
+                      <ClayCyanSurface radius={999} style={styles.catChipBtn}>
+                        <PhoneDeviceIcon size={14} tone="onCyan" />
+                        <Text style={styles.catChipTextActive}>{dev || 'All Phones'}</Text>
+                      </ClayCyanSurface>
+                    ) : (
+                      <ClayInset radius={999} style={styles.catChipBtn}>
+                        <PhoneDeviceIcon size={14} tone="dark" />
+                        <Text style={styles.catChipText}>{dev || 'All Phones'}</Text>
+                      </ClayInset>
+                    )}
                   </TouchableOpacity>
                 );
               })}
@@ -1123,14 +1251,21 @@ export default function PhoneStorageScreen({ onBack }) {
               return (
                 <TouchableOpacity
                   key={cat.id}
-                  style={[styles.catChip, active && styles.catChipActive]}
                   onPress={() => {
                     setDriveCat(cat.id);
                     loadDriveFiles(savedConn, driveQuery, cat.id, driveDevice);
                   }}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{cat.label}</Text>
+                  {active ? (
+                    <ClayCyanSurface radius={999} style={styles.catChipBtn}>
+                      <Text style={styles.catChipTextActive}>{cat.label}</Text>
+                    </ClayCyanSurface>
+                  ) : (
+                    <ClayInset radius={999} style={styles.catChipBtn}>
+                      <Text style={styles.catChipText}>{cat.label}</Text>
+                    </ClayInset>
+                  )}
                 </TouchableOpacity>
               );
             })}
@@ -1152,12 +1287,20 @@ export default function PhoneStorageScreen({ onBack }) {
               <Ionicons name="cloud-offline-outline" size={38} color="#64748B" />
               <Text style={styles.centerTitle}>PC Drive unavailable</Text>
               <Text style={styles.centerText}>{driveError}</Text>
-              <TouchableOpacity style={styles.grantBtn} onPress={() => setBackupOpen(true)}>
-                <Text style={styles.grantBtnText}>Connect PC</Text>
+              <TouchableOpacity onPress={() => setBackupOpen(true)} activeOpacity={0.85}>
+                <ClayCyanSurface
+                  radius={16}
+                  wrapperStyle={styles.connectDriveWrap}
+                  style={styles.connectDriveBtn}
+                >
+                  <Ionicons name="cloud-outline" size={16} color="#04101E" />
+                  <Text style={styles.grantBtnText}>Connect PC</Text>
+                </ClayCyanSurface>
               </TouchableOpacity>
             </View>
           ) : (
             <FlatList
+              style={styles.gridFlex}
               data={driveFiles}
               keyExtractor={(item) => item.key}
               numColumns={NUM_COLUMNS}
@@ -1324,7 +1467,10 @@ export default function PhoneStorageScreen({ onBack }) {
       <PcBackupModal
         visible={backupOpen}
         items={allItems}
-        onBackupDone={refreshSyncState}
+        onBackupDone={() => {
+          refreshSyncState();
+          if (activeTab === 'drive') loadDriveFiles();
+        }}
         onClose={() => {
           setBackupOpen(false);
           checkPc();
@@ -1335,67 +1481,72 @@ export default function PhoneStorageScreen({ onBack }) {
       {/* Add Folder / Files picker modal */}
       <Modal visible={addMenuOpen} transparent animationType="fade" onRequestClose={() => setAddMenuOpen(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.addMenuCard}>
+          <ClaySurface radius={28} style={styles.addMenuCard}>
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle}>Add Folder / Files</Text>
               <TouchableOpacity onPress={() => setAddMenuOpen(false)} hitSlop={HIT_SLOP} activeOpacity={0.8}>
-                <Ionicons name="close" size={20} color="#E2E8F0" />
+                <ClaySurface small radius={14} style={styles.closeBtnCircle}>
+                  <Ionicons name="close" size={16} color="#CBD5E1" />
+                </ClaySurface>
               </TouchableOpacity>
             </View>
 
             {Platform.OS === 'android' ? (
               <TouchableOpacity
-                style={styles.addMenuItem}
                 activeOpacity={0.85}
                 onPress={() => {
                   setAddMenuOpen(false);
                   onAddFolder();
                 }}
               >
-                <View style={styles.addMenuIcon}>
-                  <MaterialCommunityIcons name="folder-plus-outline" size={20} color="#38BDF8" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.addMenuTitle}>Add Folder (Auto-Sync)</Text>
-                  <Text style={styles.addMenuDesc}>Download, Documents, WhatsApp ya DCIM folder add karein</Text>
-                </View>
+                <ClayInset radius={18} style={styles.addMenuItem}>
+                  <ClaySurface small radius={14} style={styles.addMenuIcon}>
+                    <MaterialCommunityIcons name="folder-plus-outline" size={20} color="#67E8F9" />
+                  </ClaySurface>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.addMenuTitle}>Add Folder (Auto-Sync)</Text>
+                    <Text style={styles.addMenuDesc}>Download, Documents, WhatsApp ya DCIM folder add karein</Text>
+                  </View>
+                </ClayInset>
               </TouchableOpacity>
             ) : null}
 
             <TouchableOpacity
-              style={styles.addMenuItem}
               activeOpacity={0.85}
               onPress={() => {
                 setAddMenuOpen(false);
                 onPickDocuments();
               }}
             >
-              <View style={styles.addMenuIcon}>
-                <MaterialCommunityIcons name="file-plus-outline" size={20} color="#38BDF8" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.addMenuTitle}>Pick Files</Text>
-                <Text style={styles.addMenuDesc}>PDF, Word, Excel, ZIP, APK ya koi bhi file select karein</Text>
-              </View>
+              <ClayInset radius={18} style={styles.addMenuItem}>
+                <ClaySurface small radius={14} style={styles.addMenuIcon}>
+                  <MaterialCommunityIcons name="file-plus-outline" size={20} color="#67E8F9" />
+                </ClaySurface>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.addMenuTitle}>Pick Files</Text>
+                  <Text style={styles.addMenuDesc}>PDF, Word, Excel, ZIP, APK ya koi bhi file select karein</Text>
+                </View>
+              </ClayInset>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.addMenuItem}
               activeOpacity={0.85}
               onPress={() => {
                 setAddMenuOpen(false);
                 onPickGallery();
               }}
             >
-              <View style={styles.addMenuIcon}>
-                <Ionicons name="images-outline" size={20} color="#38BDF8" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.addMenuTitle}>Pick Photos / Videos</Text>
-                <Text style={styles.addMenuDesc}>Phone gallery se specific photos ya videos select karein</Text>
-              </View>
+              <ClayInset radius={18} style={styles.addMenuItem}>
+                <ClaySurface small radius={14} style={styles.addMenuIcon}>
+                  <Ionicons name="images-outline" size={20} color="#67E8F9" />
+                </ClaySurface>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.addMenuTitle}>Pick Photos / Videos</Text>
+                  <Text style={styles.addMenuDesc}>Phone gallery se specific photos ya videos select karein</Text>
+                </View>
+              </ClayInset>
             </TouchableOpacity>
-          </View>
+          </ClaySurface>
         </View>
       </Modal>
     </View>
@@ -1403,241 +1554,303 @@ export default function PhoneStorageScreen({ onBack }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.bgDark },
-  centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 8 },
-  centerTitle: { color: '#E2E8F0', fontSize: 15, fontWeight: '800' },
-  centerText: { color: '#94A3B8', fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
-  permissionBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    marginHorizontal: 14,
-    marginTop: 10,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(14, 165, 233, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+  container: { flex: 1, backgroundColor: '#0E1323' },
+  ambientGlow: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 240,
   },
-  backupBar: {
+  cardMargin: { marginHorizontal: 16, marginTop: 12 },
+  clayHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginHorizontal: 14,
-    marginTop: 10,
-    padding: 11,
-    borderRadius: 14,
-    backgroundColor: 'rgba(99, 102, 241, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(129, 140, 248, 0.3)',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: 'rgba(14, 19, 35, 0.88)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
   },
-  backupBarOnline: {
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderColor: 'rgba(52, 211, 153, 0.35)',
-  },
-  backupBarOffline: {
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
-    borderColor: 'rgba(248, 113, 113, 0.25)',
-  },
-  backupBarIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+  headerBackBtn: {
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
   },
-  backupBarIconOnline: { backgroundColor: 'rgba(52, 211, 153, 0.14)' },
-  backupBarText: { flex: 1 },
-  statusLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#7DD3FC' },
+  headerAppIcon: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitleCol: { flex: 1, alignItems: 'flex-start' },
+  headerTitle: { color: '#DEE1F9', fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
+  headerSyncBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  headerSyncDot: { width: 6, height: 6, borderRadius: 3 },
+  headerSyncText: { color: '#7BD0FF', fontSize: 11, fontWeight: '600' },
+  centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 8 },
+  centerTitle: { color: '#DEE1F9', fontSize: 15, fontWeight: '800' },
+  centerText: { color: '#BDC8D1', fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
+  permissionBox: {
+    flexDirection: 'column',
+    gap: 8,
+    paddingHorizontal: 15,
+    paddingVertical: 2,
+  },
+  permissionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  permissionBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  permissionTitle: { color: '#DEE1F9', fontSize: 14, fontWeight: '700', flex: 1 },
+  permissionText: { color: '#BDC8D1', fontSize: 11.5, lineHeight: 16, flex: 1 },
+  permissionDismiss: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grantBtn: {
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+  },
+  backupBar: {
+    flexDirection: 'column',
+    padding: 15,
+  },
+  backupBarTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  backupBarMeta: { marginTop: 11, paddingLeft: 2, gap: 2 },
+  backupBarTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#38BDF8' },
   statusDotOnline: { backgroundColor: '#34D399' },
-  statusDotOffline: { backgroundColor: '#F87171' },
-  backupBarTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800', flexShrink: 1 },
-  backupBarHint: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
+  statusDotOffline: { backgroundColor: '#FFC176' },
+  backupBarTitle: { color: '#DEE1F9', fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  backupBarHint: { color: '#BDC8D1', fontSize: 12 },
   backupBarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: '#38BDF8',
+    gap: 6,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
   },
-  backupBarBtnText: { color: '#0B1220', fontSize: 12, fontWeight: '900' },
-  modeSwitch: {
+  backupBarBtnText: { color: '#001E2C', fontSize: 12.5, fontWeight: '700' },
+  modeSwitch: { padding: 5 },
+  modeSwitchRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginHorizontal: 14,
-    marginTop: 10,
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.18)',
+    gap: 6,
+    position: 'relative',
   },
-  modeBtn: {
+  modeSliderWrap: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 1,
+  },
+  modeSliderFill: {
     flex: 1,
+    height: '100%',
+  },
+  modeBtnWrap: { flex: 1, zIndex: 2 },
+  modeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    borderRadius: 9,
+    gap: 7,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 999,
   },
-  modeBtnActive: { backgroundColor: '#38BDF8' },
-  modeText: { color: '#94A3B8', fontSize: 12, fontWeight: '800' },
-  modeTextActive: { color: '#0B1220' },
+  modeText: { color: '#94A3B8', fontSize: 13, fontWeight: '600' },
+  modeTextActive: { color: '#04101E', fontSize: 13, fontWeight: '700' },
   driveSearchRow: {
     flexDirection: 'row',
     gap: 8,
-    marginHorizontal: 14,
-    marginTop: 10,
+    marginHorizontal: 16,
+    marginTop: 12,
   },
   driveSearchInput: {
     flex: 1,
-    borderRadius: 11,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#080D1D',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    color: '#E2E8F0',
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: 'rgba(2, 4, 12, 0.85)',
+    color: '#DEE1F9',
     fontSize: 12.5,
   },
   driveSearchBtn: {
-    width: 40,
-    borderRadius: 11,
+    width: 42,
+    borderRadius: 14,
     backgroundColor: '#38BDF8',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  driveMetaText: { color: '#94A3B8', fontSize: 11, marginHorizontal: 14, marginTop: 8 },
-  permissionBody: { flex: 1, gap: 4 },
-  permissionTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
-  permissionText: { color: '#94A3B8', fontSize: 11.5, lineHeight: 16 },
-  permissionActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' },
-  grantBtn: { backgroundColor: '#38BDF8', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 },
-  grantBtnText: { color: '#0B1220', fontSize: 12, fontWeight: '900' },
-  ghostBtn: {
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
+  driveMetaText: { color: '#BDC8D1', fontSize: 11, marginHorizontal: 16, marginTop: 8 },
+  connectDriveWrap: {
+    marginTop: 10,
   },
-  ghostBtnText: { color: '#7DD3FC', fontSize: 12, fontWeight: '800' },
+  connectDriveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+  },
+  grantBtnText: { color: '#001E2C', fontSize: 12.5, fontWeight: '700' },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginHorizontal: 14,
-    marginTop: 10,
-    padding: 10,
-    borderRadius: 12,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 16,
     backgroundColor: 'rgba(239, 68, 68, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(248, 113, 113, 0.3)',
   },
   errorText: { flex: 1, color: '#FCA5A5', fontSize: 11.5, lineHeight: 16 },
-  foldersBox: { marginTop: 12, paddingHorizontal: 14, gap: 8 },
+  foldersBox: { marginTop: 14, paddingHorizontal: 16, gap: 10 },
   foldersHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800', letterSpacing: 0.2 },
+  sectionTitle: { color: '#DEE1F9', fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
   addFolderBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    backgroundColor: 'rgba(14, 165, 233, 0.1)',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
-  addFolderText: { color: '#7DD3FC', fontSize: 11.5, fontWeight: '800' },
+  addFolderText: { color: '#7BD0FF', fontSize: 12, fontWeight: '600' },
   chipScroll: { flexGrow: 0, flexShrink: 0 },
   folderChips: { gap: 8, alignItems: 'center' },
   folderChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     flexShrink: 0,
     maxWidth: 220,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: 'rgba(30, 41, 59, 0.7)',
+    borderRadius: 999,
+    backgroundColor: '#080D1D',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.045)',
+    borderTopColor: 'rgba(2, 4, 12, 0.85)',
   },
-  folderChipText: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '700', flexShrink: 1 },
-  folderChipCount: { color: '#64748B', fontSize: 10.5, fontWeight: '700' },
-  folderChipActive: { backgroundColor: '#38BDF8', borderColor: '#38BDF8' },
-  folderChipTextActive: { color: '#0B1220' },
-  folderChipCountActive: { color: '#0B1220' },
+  folderChipText: { color: '#E2E8F0', fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  folderChipCount: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
+  folderChipActive: {
+    backgroundColor: '#38BDF8',
+    borderTopColor: 'rgba(255, 255, 255, 0.55)',
+    borderBottomColor: '#0369A1',
+  },
+  folderChipTextActive: { color: '#04101E' },
+  folderChipCountActive: { color: '#04101E' },
   folderHint: { color: '#64748B', fontSize: 11.5, lineHeight: 16 },
   staleText: { color: '#FCD34D', fontSize: 10.5 },
   restoreRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  restoreText: { color: '#7DD3FC', fontSize: 10.5, fontWeight: '700' },
-  catRow: { gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4, alignItems: 'center' },
-  catChip: {
+  restoreText: { color: '#67E8F9', fontSize: 11, fontWeight: '600' },
+  catRow: { gap: 10, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4, alignItems: 'center' },
+  catChipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexShrink: 0,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: 'rgba(30, 41, 59, 0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.22)',
   },
-  catChipActive: { backgroundColor: '#38BDF8', borderColor: '#38BDF8' },
-  catChipText: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
-  catChipTextActive: { color: '#0B1220', fontWeight: '900' },
-  catChipCount: { color: '#64748B', fontSize: 11, fontWeight: '700' },
-  catChipCountActive: { color: '#0B1220' },
-  grid: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 40 },
-  gridRow: { gap: 8, marginBottom: 8 },
-  tile: { borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(30, 41, 59, 0.75)' },
+  catChipText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+  catChipTextActive: { color: '#04101E', fontSize: 12, fontWeight: '700' },
+  catChipCount: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
+  catChipCountActive: { color: 'rgba(4, 16, 30, 0.8)', fontSize: 11.5, fontWeight: '700' },
+  gridFlex: { flex: 1 },
+  grid: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40 },
+  gridRow: { gap: 12, marginBottom: 12 },
+  tileInner: { flex: 1, width: '100%', height: '100%' },
   tileImage: { width: '100%', height: '100%' },
-  tileIconWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 6, gap: 4 },
-  tileName: { color: '#94A3B8', fontSize: 8.5, textAlign: 'center' },
+  tileIconWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 10, gap: 6 },
+  tileName: { color: '#CBD5E1', fontSize: 11, fontWeight: '600', textAlign: 'center' },
   videoBadge: {
     position: 'absolute',
-    bottom: 4,
-    left: 4,
+    bottom: 8,
+    left: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: 'rgba(2, 6, 23, 0.75)',
+    borderRadius: 8,
+    backgroundColor: 'rgba(2, 6, 23, 0.78)',
   },
   videoBadgeText: { color: '#E2E8F0', fontSize: 8.5, fontWeight: '700' },
   syncedBadge: {
     position: 'absolute',
-    top: 5,
-    right: 5,
-    width: 19,
-    height: 19,
+    top: 8,
+    right: 8,
+    width: 20,
+    height: 20,
     borderRadius: 10,
-    backgroundColor: '#34D399',
+    backgroundColor: '#10B981',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#020617',
+    elevation: 4,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.55,
+    shadowRadius: 5,
   },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.92)', justifyContent: 'center', padding: 14 },
-  modalCard: { backgroundColor: '#0F172A', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: 'rgba(56, 189, 248, 0.25)' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(4, 7, 16, 0.86)', justifyContent: 'center', padding: 16 },
+  modalCard: {
+    backgroundColor: '#182038',
+    borderRadius: 26,
+    padding: 16,
+    borderTopWidth: 1.5,
+    borderLeftWidth: 1.2,
+    borderRightWidth: 1.5,
+    borderBottomWidth: 2.5,
+    borderTopColor: 'rgba(255, 255, 255, 0.16)',
+    borderLeftColor: 'rgba(255, 255, 255, 0.11)',
+    borderRightColor: 'rgba(3, 6, 15, 0.7)',
+    borderBottomColor: 'rgba(2, 4, 12, 0.9)',
+  },
   modalCardFull: { flex: 1, maxHeight: '100%' },
-  previewPdfBox: { flex: 1, width: '100%', minHeight: 360, borderRadius: 12, backgroundColor: '#020617', overflow: 'hidden' },
+  previewPdfBox: { flex: 1, width: '100%', minHeight: 360, borderRadius: 16, backgroundColor: '#020617', overflow: 'hidden' },
   pdfCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
   pdfWebView: { flex: 1, backgroundColor: '#020617' },
-  modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 },
-  modalTitle: { flex: 1, color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
-  previewImage: { width: '100%', height: 360, borderRadius: 12, backgroundColor: '#020617' },
+  modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 },
+  modalTitle: { flex: 1, color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  closeBtnCircle: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewImage: { width: '100%', height: 360, borderRadius: 16, backgroundColor: '#020617' },
   previewFileBox: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 30 },
   previewFileName: { color: '#CBD5E1', fontSize: 12, textAlign: 'center' },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
@@ -1650,10 +1863,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 5,
     paddingVertical: 11,
-    borderRadius: 12,
+    borderRadius: 16,
     backgroundColor: '#38BDF8',
+    borderTopWidth: 1.2,
+    borderTopColor: 'rgba(255, 255, 255, 0.55)',
+    borderBottomWidth: 2.5,
+    borderBottomColor: '#0369A1',
   },
-  shareBtnText: { color: '#0B1220', fontSize: 12.5, fontWeight: '900' },
+  shareBtnText: { color: '#04101E', fontSize: 12.5, fontWeight: '800' },
   removeBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -1661,12 +1878,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 5,
     paddingVertical: 11,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(248, 113, 113, 0.45)',
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    backgroundColor: 'rgba(239, 68, 68, 0.14)',
   },
-  removeBtnText: { color: '#FCA5A5', fontSize: 12.5, fontWeight: '900' },
+  removeBtnText: { color: '#FCA5A5', fontSize: 12.5, fontWeight: '800' },
   openBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -1675,19 +1892,19 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 11,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: 16,
     backgroundColor: '#34D399',
+    borderTopWidth: 1.2,
+    borderTopColor: 'rgba(255, 255, 255, 0.5)',
+    borderBottomWidth: 2.5,
+    borderBottomColor: '#059669',
   },
-  openBtnText: { color: '#0B1220', fontSize: 12.5, fontWeight: '900' },
-  previewTextBox: { width: '100%', height: 360, borderRadius: 12, backgroundColor: '#020617', padding: 12 },
+  openBtnText: { color: '#04101E', fontSize: 12.5, fontWeight: '800' },
+  previewTextBox: { width: '100%', height: 360, borderRadius: 16, backgroundColor: '#0A0E1B', padding: 12 },
   previewTextScroll: { flex: 1 },
   previewText: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
   addMenuCard: {
-    backgroundColor: '#0F172A',
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    padding: 18,
     gap: 10,
   },
   addMenuItem: {
@@ -1695,19 +1912,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     padding: 12,
-    borderRadius: 13,
-    backgroundColor: 'rgba(2, 6, 23, 0.55)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
   },
   addMenuIcon: {
     width: 38,
     height: 38,
-    borderRadius: 11,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addMenuTitle: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
+  addMenuTitle: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
   addMenuDesc: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
 });

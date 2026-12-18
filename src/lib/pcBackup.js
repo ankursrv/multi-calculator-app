@@ -52,6 +52,33 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Live backup activity bus so mobile UI pills switch cleanly between online, offline, and syncing.
+let activeSyncDepth = 0;
+let currentActivity = { active: false, fileName: '', current: 0, total: 0 };
+const activityListeners = new Set();
+
+function emitActivity(patch) {
+  currentActivity = { ...currentActivity, ...patch };
+  activityListeners.forEach((fn) => {
+    try {
+      fn(currentActivity);
+    } catch {
+      // ignore subscriber errors
+    }
+  });
+}
+
+export function getBackupActivity() {
+  return currentActivity;
+}
+
+export function subscribeBackupActivity(listener) {
+  if (typeof listener !== 'function') return () => {};
+  activityListeners.add(listener);
+  listener(currentActivity);
+  return () => activityListeners.delete(listener);
+}
+
 export function authHeaders(conn) {
   const headers = {};
   if (conn?.token) headers['x-device-token'] = String(conn.token);
@@ -62,13 +89,18 @@ export function authHeaders(conn) {
 export function normalizeServerUrl(input) {
   let value = String(input || '').trim();
   if (!value) return '';
+  if (/^(javascript|data|file|vbscript|about):/i.test(value)) return '';
   if (!/^https?:\/\//i.test(value)) value = `http://${value}`;
   value = value.replace(/\/+$/g, '');
-  const match = value.match(/^https?:\/\/[^/:]+/i);
-  if (match && !/^https?:\/\/[^/]+:\d+/i.test(value)) {
-    value = `${match[0]}:${DEFAULT_PORT}${value.slice(match[0].length)}`;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.hostname) return '';
+    if (!parsed.port) parsed.port = String(DEFAULT_PORT);
+    return parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, ''));
+  } catch {
+    return '';
   }
-  return value;
 }
 
 export async function getDeviceId() {
@@ -177,9 +209,27 @@ export function itemSignature(item, connection) {
   return `${scope}|${item?.key || item?.uri || item?.name || ''}|${Number(item?.size) || 0}|${Number(item?.modified) || 0}`;
 }
 
+export function pickedContentSignature(item, connection) {
+  if (!item || item.source !== 'picked') return '';
+  const size = Number(item.size) || 0;
+  if (size <= 0 || !item.name) return '';
+  const scope = connection?.serverId || connection?.receiveDir || connection?.url || '';
+  return `${scope}|picked|${item.category || 'other'}|${String(item.name).toLowerCase()}|${size}`;
+}
+
+export function markItemBackedUp(doneMap, item, connection) {
+  if (!doneMap || !item || !connection) return;
+  const now = Date.now();
+  doneMap[itemSignature(item, connection)] = now;
+  const pickedSig = pickedContentSignature(item, connection);
+  if (pickedSig) doneMap[pickedSig] = now;
+}
+
 export function isItemBackedUp(item, connection, doneMap) {
   if (!item || !connection || !doneMap) return false;
   if (doneMap[itemSignature(item, connection)]) return true;
+  const pickedSig = pickedContentSignature(item, connection);
+  if (pickedSig && doneMap[pickedSig]) return true;
   // Backward compatibility for entries saved under the legacy URL-keyed signature.
   const legacy = `${connection?.url || ''}|${connection?.receiveDir || ''}|${item?.key || item?.uri || item?.name || ''}|${Number(item?.size) || 0}|${Number(item?.modified) || 0}`;
   return !!doneMap[legacy];
@@ -527,9 +577,18 @@ export async function uploadItem(connOrUrl, pairCode, item, deviceName, { signal
       ? connOrUrl
       : { url: connOrUrl, pairCode };
 
-  const local = await localUploadUri(item);
+  activeSyncDepth += 1;
+  emitActivity({ active: true, fileName: String(item?.name || 'file') });
+
+  const local = await localUploadUri(item).catch((err) => {
+    activeSyncDepth = Math.max(0, activeSyncDepth - 1);
+    if (activeSyncDepth === 0) emitActivity({ active: false, fileName: '', current: 0, total: 0 });
+    throw err;
+  });
   if (signal?.aborted) {
     if (local.temp) FileSystem.deleteAsync(local.uri, { idempotent: true }).catch(() => {});
+    activeSyncDepth = Math.max(0, activeSyncDepth - 1);
+    if (activeSyncDepth === 0) emitActivity({ active: false, fileName: '', current: 0, total: 0 });
     throw cancelledError();
   }
   try {
@@ -606,12 +665,24 @@ export async function uploadItem(connOrUrl, pairCode, item, deviceName, { signal
     if (local.temp) {
       FileSystem.deleteAsync(local.uri, { idempotent: true }).catch(() => {});
     }
+    activeSyncDepth = Math.max(0, activeSyncDepth - 1);
+    if (activeSyncDepth === 0) {
+      emitActivity({ active: false, fileName: '', current: 0, total: 0 });
+    }
   }
 }
 
 export async function backupItems({ connection, url, pairCode, token, items, deviceName, onProgress, onItemDone, signal } = {}) {
   const conn = connection || { url, pairCode, token };
-  const list = Array.isArray(items) ? items : [];
+  const rawList = Array.isArray(items) ? items : [];
+  const seenKeys = new Set();
+  const list = rawList.filter((item) => {
+    if (!item || !item.uri) return false;
+    const k = String(item.key || item.uri || item.name || '');
+    if (seenKeys.has(k)) return false;
+    seenKeys.add(k);
+    return true;
+  });
   const device = deviceName || getDeviceName();
   let uploaded = 0;
   let skipped = 0;
@@ -620,45 +691,56 @@ export async function backupItems({ connection, url, pairCode, token, items, dev
   let lastError = '';
   let cancelled = false;
 
-  // Pre-check with the PC so large files already present on PC skip zero-byte transfer.
-  const preExisting = await checkExistingOnPc(conn, list, device, { signal });
+  activeSyncDepth += 1;
+  emitActivity({ active: true, fileName: list[0]?.name || '', current: 0, total: list.length });
 
-  for (let i = 0; i < list.length; i += 1) {
-    if (signal?.aborted) {
-      cancelled = true;
-      break;
-    }
-    const item = list[i];
-    if (typeof onProgress === 'function') {
-      onProgress({ current: i, total: list.length, item, uploaded, skipped, failed });
-    }
-    const checkKey = String(item?.key || item?.uri || item?.name || '');
-    if (preExisting[checkKey]) {
-      skipped += 1;
-      if (typeof onItemDone === 'function') onItemDone(item);
-      continue;
-    }
-    try {
-      const res = await uploadItem(conn, conn.pairCode, item, device, { signal });
-      if (res && res.skipped) skipped += 1;
-      else uploaded += 1;
-      if (res && res.watermarked) watermarked += 1;
-      if (typeof onItemDone === 'function') onItemDone(item);
-    } catch (err) {
-      if (signal?.aborted || err?.name === 'AbortError') {
+  try {
+    // Pre-check with the PC so large files already present on PC skip zero-byte transfer.
+    const preExisting = await checkExistingOnPc(conn, list, device, { signal });
+
+    for (let i = 0; i < list.length; i += 1) {
+      if (signal?.aborted) {
         cancelled = true;
         break;
       }
-      failed += 1;
-      lastError = err?.message || 'Upload failed.';
-      if (err?.network) break;
+      const item = list[i];
+      emitActivity({ active: true, fileName: item.name || '', current: i + 1, total: list.length });
+      if (typeof onProgress === 'function') {
+        onProgress({ current: i, total: list.length, item, uploaded, skipped, failed });
+      }
+      const checkKey = String(item?.key || item?.uri || item?.name || '');
+      if (preExisting[checkKey]) {
+        skipped += 1;
+        if (typeof onItemDone === 'function') onItemDone(item);
+        continue;
+      }
+      try {
+        const res = await uploadItem(conn, conn.pairCode, item, device, { signal });
+        if (res && res.skipped) skipped += 1;
+        else uploaded += 1;
+        if (res && res.watermarked) watermarked += 1;
+        if (typeof onItemDone === 'function') onItemDone(item, res);
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') {
+          cancelled = true;
+          break;
+        }
+        failed += 1;
+        lastError = err?.message || 'Upload failed.';
+        if (err?.network) break;
+      }
+    }
+
+    if (!cancelled && typeof onProgress === 'function') {
+      onProgress({ current: list.length, total: list.length, item: null, uploaded, skipped, failed });
+    }
+    return { total: list.length, uploaded, skipped, failed, watermarked, lastError, cancelled };
+  } finally {
+    activeSyncDepth = Math.max(0, activeSyncDepth - 1);
+    if (activeSyncDepth === 0) {
+      emitActivity({ active: false, fileName: '', current: 0, total: 0 });
     }
   }
-
-  if (!cancelled && typeof onProgress === 'function') {
-    onProgress({ current: list.length, total: list.length, item: null, uploaded, skipped, failed });
-  }
-  return { total: list.length, uploaded, skipped, failed, watermarked, lastError, cancelled };
 }
 
 export async function autoBackup({ items, connection, onProgress } = {}) {
@@ -696,7 +778,7 @@ export async function autoBackup({ items, connection, onProgress } = {}) {
       }
     },
     onItemDone: (item) => {
-      done[itemSignature(item, live)] = Date.now();
+      markItemBackedUp(done, item, live);
     },
   });
   await saveDoneMap(done);

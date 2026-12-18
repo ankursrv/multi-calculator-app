@@ -124,6 +124,17 @@ The installed app checks for updates automatically. When a new release is ready,
 it asks to restart and install. One-time manual install of the first build with
 the updater is needed; later releases update from the app.
 
+### AI backup summary (optional, RouterPlus)
+The desktop server can summarize the backup library with one AI call to
+RouterPlus (`https://api.routerplus.com/v1`). It reads `ROUTERPLUS_API_KEY`
+from the environment of the desktop app (see `.env.example`). The key stays on
+the PC. Never put it in the phone app or add the `EXPO_PUBLIC_` prefix.
+
+Before the first call, add at least $25 of credit at
+https://app.routerplus.com/console/billing . Signup gives no free credit.
+Then start the desktop app with the key set and call `POST /api/ai/summary`
+with a paired device token or the pair code. If RouterPlus answers with
+`insufficient_quota`, add credit; the app does not retry that call.
 ### Test the desktop server
 ```bash
 cd desktop

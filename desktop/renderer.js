@@ -1,16 +1,33 @@
-const addressList = document.getElementById('addressList');
-const pairCode = document.getElementById('pairCode');
+const addressLabel = document.getElementById('addressLabel');
+const addressText = document.getElementById('addressText');
+const switchAddressBtn = document.getElementById('switchAddressBtn');
+const copyAddressBtn = document.getElementById('copyAddressBtn');
+const copyCodeBtn = document.getElementById('copyCodeBtn');
+const otpDigits = document.getElementById('otpDigits');
 const folderPath = document.getElementById('folderPath');
+const settingsFolderPath = document.getElementById('settingsFolderPath');
 const fileCount = document.getElementById('fileCount');
 const totalSize = document.getElementById('totalSize');
 const lastBackup = document.getElementById('lastBackup');
 const recentList = document.getElementById('recentList');
 const recentEmpty = document.getElementById('recentEmpty');
 const recentCount = document.getElementById('recentCount');
-const statusPill = document.getElementById('statusPill');
-const statusText = document.getElementById('statusText');
+const syncPill = document.getElementById('sync-pill');
 const transferPill = document.getElementById('transferPill');
 const transferText = document.getElementById('transferText');
+
+const SYNC_LABELS = {
+  live: 'Phone to PC sync status: Live',
+  offline: 'Phone to PC sync status: Offline',
+  syncing: 'Phone to PC sync status: Syncing',
+};
+
+function setSyncState(state, detail) {
+  if (!syncPill || !SYNC_LABELS[state]) return;
+  syncPill.dataset.state = state;
+  syncPill.setAttribute('aria-label', SYNC_LABELS[state]);
+  syncPill.title = detail ? `${SYNC_LABELS[state]} (${detail})` : SYNC_LABELS[state];
+}
 const hostName = document.getElementById('hostName');
 const serverVersion = document.getElementById('serverVersion');
 const qrImage = document.getElementById('qrImage');
@@ -40,6 +57,7 @@ const updateStatusText = document.getElementById('updateStatusText');
 let currentState = null;
 let driveCategory = 'all';
 let driveDevice = '';
+let addressIndex = 0;
 let toastTimer = null;
 let lastQrKey = '';
 let lastDriveFileCount = -1;
@@ -92,38 +110,32 @@ async function refreshQr(state) {
   }
 }
 
+function flashCopied(btn) {
+  if (!btn) return;
+  btn.classList.add('copied');
+  setTimeout(() => btn.classList.remove('copied'), 1200);
+}
+
 function renderAddresses(list) {
-  addressList.textContent = '';
-  if (!list || !list.length) {
-    const item = document.createElement('div');
-    item.className = 'address-item';
-    const code = document.createElement('code');
-    code.textContent = 'No Wi-Fi network found';
-    item.appendChild(code);
-    addressList.appendChild(item);
+  const addrs = Array.isArray(list) ? list : [];
+  if (!addrs.length) {
+    addressLabel.textContent = 'Wi-Fi Address';
+    addressText.textContent = 'No Wi-Fi network found';
+    switchAddressBtn.classList.add('hidden');
     return;
   }
-  list.slice(0, 3).forEach((entry) => {
-    const item = document.createElement('div');
-    item.className = 'address-item';
-    const wrap = document.createElement('div');
-    const code = document.createElement('code');
-    code.textContent = entry.url;
-    const meta = document.createElement('div');
-    meta.className = 'recent-meta';
-    meta.textContent = entry.name || 'Network';
-    wrap.appendChild(code);
-    wrap.appendChild(meta);
-    const copyBtn = document.createElement('button');
-    copyBtn.className = 'btn small';
-    copyBtn.textContent = 'Copy';
-    copyBtn.addEventListener('click', () => {
-      window.desktop.copyText(entry.url);
-      showToast('Address copied');
-    });
-    item.appendChild(wrap);
-    item.appendChild(copyBtn);
-    addressList.appendChild(item);
+  if (addressIndex >= addrs.length) addressIndex = 0;
+  const active = addrs[addressIndex];
+  addressLabel.textContent = active.name ? `${active.name} Address` : 'Wi-Fi Address';
+  addressText.textContent = active.url;
+  switchAddressBtn.classList.toggle('hidden', addrs.length <= 1);
+}
+
+function renderPairCodeDigits(code) {
+  const chars = String(code || '------').padEnd(6, '-').slice(0, 6).split('');
+  const cells = otpDigits.querySelectorAll('.otp-cell');
+  cells.forEach((cell, i) => {
+    cell.textContent = chars[i] || '-';
   });
 }
 
@@ -299,7 +311,11 @@ async function refreshDrive() {
   });
   renderDriveDevicePills(res?.devices || []);
   const files = res?.files || [];
-  driveSummary.textContent = `Showing ${files.length} of ${res?.total || 0} backed-up files`;
+  if (files.length === 0) {
+    driveSummary.textContent = '0 files';
+  } else {
+    driveSummary.textContent = `Showing ${files.length} of ${res?.total || 0} backed-up files`;
+  }
   driveList.textContent = '';
   driveEmpty.classList.toggle('hidden', files.length > 0);
   files.forEach((file) => {
@@ -356,10 +372,15 @@ function renderUpdateStatus(status) {
 function render(state) {
   currentState = state || {};
   const running = !!currentState.running;
-  statusPill.classList.toggle('online', running);
-  statusText.textContent = running ? `Running on port ${currentState.port}` : 'Server is not running';
-
   const active = currentState.activeTransfers || [];
+  const syncState = !running ? 'offline' : active.length > 0 ? 'syncing' : 'live';
+  const syncDetail = !running
+    ? 'Restart app to enable backup'
+    : active.length > 0
+      ? `Receiving ${active[0].name}`
+      : `Port ${currentState.port}`;
+  setSyncState(syncState, syncDetail);
+
   if (active.length > 0) {
     transferPill.classList.remove('hidden');
     transferText.textContent = `Receiving ${active[0].name} (${formatSize(active[0].bytes)})`;
@@ -367,9 +388,10 @@ function render(state) {
     transferPill.classList.add('hidden');
   }
 
-  hostName.textContent = currentState.hostName || '';
-  pairCode.textContent = currentState.pairCode || '------';
+  hostName.textContent = currentState.hostName || 'This PC';
+  renderPairCodeDigits(currentState.pairCode);
   folderPath.textContent = currentState.receiveDir || '-';
+  settingsFolderPath.textContent = currentState.receiveDir || '-';
   serverVersion.textContent = currentState.version ? `Version ${currentState.version}` : '';
   autoStartToggle.checked = !!currentState.autoStart;
   watermarkToggle.checked = !!currentState.watermarkEnabled;
@@ -420,12 +442,12 @@ driveCats.addEventListener('click', (e) => {
 driveSearch.addEventListener('input', () => refreshDrive());
 document.getElementById('refreshDriveBtn').addEventListener('click', () => refreshDrive());
 
-document.getElementById('openFolderBtn').addEventListener('click', async () => {
+async function openBackupFolder() {
   const res = await window.desktop.openFolder();
   if (!res || !res.ok) showToast('Could not open folder');
-});
+}
 
-document.getElementById('changeFolderBtn').addEventListener('click', async () => {
+async function chooseBackupFolder() {
   const res = await window.desktop.chooseFolder();
   if (res && res.canceled) return;
   if (!res || !res.ok) {
@@ -434,14 +456,34 @@ document.getElementById('changeFolderBtn').addEventListener('click', async () =>
   }
   if (res.state) render(res.state);
   showToast('Backup folder changed');
+}
+
+document.getElementById('settingsOpenFolderIconBtn').addEventListener('click', openBackupFolder);
+document.getElementById('openFolderIconBtn').addEventListener('click', openBackupFolder);
+document.getElementById('folderPathBtn').addEventListener('click', chooseBackupFolder);
+document.getElementById('settingsFolderPathBtn').addEventListener('click', chooseBackupFolder);
+
+switchAddressBtn.addEventListener('click', () => {
+  const addrs = currentState?.addresses || [];
+  if (addrs.length <= 1) return;
+  addressIndex = (addressIndex + 1) % addrs.length;
+  renderAddresses(addrs);
 });
 
-document.getElementById('copyBtn').addEventListener('click', () => {
-  const state = currentState || {};
-  const first = (state.addresses || [])[0]?.url || '';
-  const text = `Address: ${first}\nPair code: ${state.pairCode || ''}`;
-  window.desktop.copyText(text);
-  showToast('Address and code copied');
+copyAddressBtn.addEventListener('click', () => {
+  const url = addressText.textContent || '';
+  if (!url || url.includes('Detecting') || url.includes('No Wi-Fi')) return;
+  window.desktop.copyText(url);
+  flashCopied(copyAddressBtn);
+  showToast('Wi-Fi address copied');
+});
+
+copyCodeBtn.addEventListener('click', () => {
+  const code = currentState?.pairCode || '';
+  if (!code) return;
+  window.desktop.copyText(code);
+  flashCopied(copyCodeBtn);
+  showToast('Pair code copied');
 });
 
 document.getElementById('regenCodeBtn').addEventListener('click', async () => {

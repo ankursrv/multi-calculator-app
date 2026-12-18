@@ -22,19 +22,6 @@ function fileExt(name) {
   return ext && ext !== String(name || '').toLowerCase() ? ext : '';
 }
 
-// Loads the watermark PNG and multiplies its alpha channel by `opacity`.
-async function fadedWatermark(width, opacity) {
-  const resized = await sharp(watermarkBytes()).resize({ width }).png().toBuffer();
-  const { data, info } = await sharp(resized)
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  for (let i = 3; i < data.length; i += 4) {
-    data[i] = Math.round(data[i] * opacity);
-  }
-  return { data, info };
-}
-
 async function watermarkImage(filePath) {
   const meta = await sharp(filePath).metadata();
   if (!meta.width || !meta.height) return false;

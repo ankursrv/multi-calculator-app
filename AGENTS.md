@@ -39,3 +39,12 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## PC Cloud Storage & Regression Safety
+
+- **Never break existing working flows during UI/theme changes**: Keep all picking (`Pick Files`, `Pick Photos / Videos`, SAF folders), uploading, previewing, PC Drive browsing, and desktop sync states intact whenever updating UI.
+- **Claymorphism (`ClayBox.js`) sizing on Android**: Pass fixed dimensions or constraints (`width`, `height`, `maxHeight`, `flexShrink`) to `ClaySurface` via `wrapperStyle`, not only inner `style` — otherwise `flex: 1` tiles collapse to `0px` (making picked/uploaded Expo Go items invisible) or modal wrappers expose dark background boxes.
+- **Android `expo-sharing` / PDF open**: Keep `getReadableUri` copying any external `file://`, `content://`, or `ph://` URI into `${FileSystem.cacheDirectory}preview/` with delayed temp cleanup so external PDF/viewer apps never hit `Not allowed to read file under given URL`.
+- **Strict deduplication across all file types**: Never allow duplicate copies of identical file content (`sha256` per device on desktop `desktop/server.js`, normalized timestamps `normalizeModifiedMs`, `dedupePhoneItems`, and `markItemBackedUp` on mobile).
+- **Desktop CSP & Offline**: Keep all `desktop/` styling and scripts local (`desktop/styles.css`, `desktop/renderer.js`); never introduce external CDNs or inline `<script>` tags in `desktop/index.html`.
+- **Pre-finish checks**: Run `npx expo lint` and `npm --prefix desktop test` after edits and confirm no background servers or preview processes remain running unless requested.

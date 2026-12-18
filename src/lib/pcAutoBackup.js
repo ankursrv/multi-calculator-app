@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import {
+  dedupePhoneItems,
   getPermissionInfo,
   loadFolders,
   scanFolders,
@@ -32,7 +33,7 @@ export async function runAutoBackup({ onProgress, background = false } = {}) {
 
   const hidden = await loadHidden();
   const hideSet = new Set(hidden);
-  let items = [...mediaItems, ...(folderRes.items || [])].filter((item) => !hideSet.has(item.key));
+  let items = dedupePhoneItems([...mediaItems, ...(folderRes.items || [])]).filter((item) => !hideSet.has(item.key));
 
   if (!prefs.includeVideosInAuto) {
     items = items.filter((item) => item.category !== 'video' && item.type !== 'video');

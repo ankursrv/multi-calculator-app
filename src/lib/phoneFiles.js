@@ -123,6 +123,35 @@ export function prettySize(bytes) {
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+export function normalizeModifiedMs(ts) {
+  const n = Number(ts) || 0;
+  if (n <= 0) return 0;
+  return n >= 1e9 && n < 1e11 ? Math.round(n * 1000) : Math.round(n);
+}
+
+export function dedupePhoneItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  const seenKeys = new Set();
+  const seenMeta = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item) continue;
+    const key = String(item.key || item.uri || '');
+    if (key && seenKeys.has(key)) continue;
+    const size = Number(item.size) || 0;
+    const name = String(item.name || '').toLowerCase();
+    const mod = normalizeModifiedMs(item.modified);
+    if (size > 0 && name) {
+      const metaKey = `${name}|${size}|${mod > 0 ? Math.round(mod / 2000) : 0}`;
+      if (seenMeta.has(metaKey)) continue;
+      seenMeta.add(metaKey);
+    }
+    if (key) seenKeys.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 function formatDuration(seconds) {
   const s = Math.round(Number(seconds) || 0);
   if (!s) return '';
@@ -184,7 +213,7 @@ export async function scanMediaLibrary({ max = MAX_MEDIA } = {}) {
           height: asset.height || 0,
           duration: formatDuration(asset.duration),
           size: 0,
-          modified: asset.modificationTime || asset.creationTime || 0,
+          modified: normalizeModifiedMs(asset.modificationTime || asset.creationTime || 0),
         });
       });
 
@@ -229,8 +258,7 @@ export async function pickDocuments({ limit = 100 } = {}) {
     const assets = Array.isArray(res.assets) ? res.assets : (res.uri ? [res] : []);
     const items = assets.slice(0, limit).map((asset, index) => {
       const name = asset.name || `file-${index + 1}`;
-      let category = classifyByExt(name);
-      if (category === 'photo' || category === 'video') category = 'other';
+      const category = classifyByExt(name);
       return {
         key: `doc-${asset.uri || asset.id || index}-${index}`,
         id: asset.uri || asset.id || String(index),
@@ -397,7 +425,7 @@ async function readFolder(uri, folder, items, depth) {
       type: 'file',
       category,
       size: info?.size || 0,
-      modified: info?.modificationTime || 0,
+      modified: normalizeModifiedMs(info?.modificationTime || 0),
       duration: '',
     });
   }
@@ -472,8 +500,8 @@ export function isPdfFile(item) {
   return ext === 'pdf';
 }
 
-// Gives a local file:// path for previewing. Android SAF content:// URIs are
-// copied into the app cache first, because readers cannot always open them.
+// Gives a readable URI inside app cache/files so FileProvider (Sharing.shareAsync)
+// and PDF/text readers always have permission, even for external file:// or SAF content:// URIs.
 export async function getReadableUri(item) {
   let uri = String(item?.uri || '');
   if (!uri) throw new Error('File has no path.');
@@ -485,17 +513,35 @@ export async function getReadableUri(item) {
       // keep the original URI
     }
   }
-  if (!uri.startsWith('content://') && !uri.startsWith('ph://')) {
+  const cacheBase = FileSystem.cacheDirectory || '';
+  const docBase = FileSystem.documentDirectory || '';
+  const insideAppSandbox =
+    uri.startsWith('file://') &&
+    ((cacheBase && uri.startsWith(cacheBase)) || (docBase && uri.startsWith(docBase)));
+  if (insideAppSandbox) {
     return { uri, temp: false };
   }
-  const base = FileSystem.cacheDirectory || '';
-  if (!base) return { uri, temp: false };
-  const folder = `${base}preview/`;
+  if (!cacheBase) return { uri, temp: false };
+
+  const folder = `${cacheBase}preview/`;
   await FileSystem.makeDirectoryAsync(folder, { intermediates: true }).catch(() => {});
   const safeName = String(item?.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
   const dest = `${folder}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
-  await FileSystem.copyAsync({ from: uri, to: dest });
-  return { uri: dest, temp: true };
+  try {
+    await FileSystem.copyAsync({ from: uri, to: dest });
+    return { uri: dest, temp: true };
+  } catch (copyErr) {
+    if (uri.startsWith('content://') && FileSystem.StorageAccessFramework?.readAsStringAsync) {
+      const base64 = await FileSystem.StorageAccessFramework.readAsStringAsync(uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      await FileSystem.writeAsStringAsync(dest, base64, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      return { uri: dest, temp: true };
+    }
+    throw copyErr;
+  }
 }
 
 export const TEXT_EXTENSIONS = new Set([

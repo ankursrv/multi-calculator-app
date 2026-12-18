@@ -14,17 +14,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { HIT_SLOP } from '../theme/touch';
+import { ClayCyanSurface, ClayInset, ClaySurface } from './ClayBox';
+import PcSyncPill from './PcSyncPill';
 import {
   backupItems,
   clearConnection,
   connectDesktop,
   DEFAULT_BACKUP_PREFS,
   isItemBackedUp,
-  itemSignature,
   loadBackupPrefs,
   loadConnection,
   loadDeviceName,
   loadDoneMap,
+  markItemBackedUp,
   normalizeServerUrl,
   pairDesktop,
   saveBackupPrefs,
@@ -41,6 +43,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [checkingSaved, setCheckingSaved] = useState(false);
+  const [pcOnline, setPcOnline] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
@@ -86,9 +89,13 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
         try {
           const live = await connectDesktop(saved, { timeoutMs: 4000 });
           await saveConnection(live);
-          if (active) setInfo(live);
+          if (active) {
+            setInfo(live);
+            setPcOnline(true);
+          }
         } catch (err) {
           if (active) {
+            setPcOnline(false);
             const msg = String(err?.message || '');
             if (/disconnected|pair code|pair again/i.test(msg)) {
               await clearConnection();
@@ -96,7 +103,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
               setError(msg);
             } else {
               setInfo(saved);
-              setError(`${saved.hostName || 'PC'} is currently offline. Open PC Cloud Backup on your PC.`);
+              setError(`${saved.hostName || 'PC'} is currently offline. Open CloudVault PC on your PC.`);
             }
           }
         } finally {
@@ -104,6 +111,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
         }
       } else {
         setInfo(null);
+        setPcOnline(false);
       }
     }, 0);
 
@@ -167,9 +175,11 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
       setUrl(res.url || cleanUrl);
       setCode(String(targetCode).trim());
       setInfo(res);
+      setPcOnline(true);
     } catch (err) {
       if (controller.signal.aborted) return;
       setInfo(null);
+      setPcOnline(false);
       setError(err?.message || 'PC not found.');
     } finally {
       if (abortRef.current === controller) {
@@ -230,6 +240,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
         live = await connectDesktop(info, { signal: controller.signal });
       } catch (err) {
         if (controller.signal.aborted) return;
+        setPcOnline(false);
         setProgress(null);
         setError(err?.message || 'PC is not answering.');
         return;
@@ -238,6 +249,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
       await saveConnection(live);
       if (controller.signal.aborted) return;
       setInfo(live);
+      setPcOnline(true);
 
       const activeName = await saveDeviceName(deviceName);
       const done = await loadDoneMap();
@@ -248,7 +260,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
         onItemDone: (item) => {
-          done[itemSignature(item, live)] = Date.now();
+          markItemBackedUp(done, item, live);
         },
       });
       await saveDoneMap(done);
@@ -282,25 +294,31 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
   };
 
   const percent = progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
+  const modalPillState = busy ? 'syncing' : pcOnline ? 'live' : 'offline';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={handleClose}>
       <View style={styles.backdrop}>
-        <SafeAreaView style={styles.card} edges={['top', 'bottom']}>
+        <SafeAreaView style={styles.safeWrap} edges={['top', 'bottom']}>
+          <ClaySurface radius={28} wrapperStyle={styles.cardWrap} style={styles.card}>
           <View style={styles.head}>
             <View style={styles.headLeft}>
-              <MaterialCommunityIcons name="cloud-upload-outline" size={20} color="#7DD3FC" />
+              <ClayCyanSurface radius={14} style={styles.headIcon}>
+                <MaterialCommunityIcons name="cloud-upload-outline" size={20} color="#04101E" />
+              </ClayCyanSurface>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Backup to PC</Text>
                 <Text style={styles.subtitle}>Personal Wi-Fi Cloud Drive</Text>
               </View>
             </View>
             <TouchableOpacity onPress={handleClose} hitSlop={HIT_SLOP} activeOpacity={0.8}>
-              <Ionicons name="close" size={22} color="#E2E8F0" />
+              <ClaySurface small radius={15} style={styles.closeCircle}>
+                <Ionicons name="close" size={17} color="#CBD5E1" />
+              </ClaySurface>
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView style={styles.scrollBody} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
             {scannerOpen ? (
               <View style={styles.scannerBox}>
                 <CameraView
@@ -310,119 +328,127 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                   onBarcodeScanned={onQrScanned}
                 />
                 <Text style={styles.scannerHint}>
-                  Point your camera at the QR code shown in PC Cloud Backup.
+                  Point your camera at the QR code shown in CloudVault PC.
                 </Text>
-                <TouchableOpacity style={styles.ghostBtn} onPress={() => setScannerOpen(false)} activeOpacity={0.85}>
-                  <Text style={styles.ghostBtnText}>Cancel scan</Text>
+                <TouchableOpacity onPress={() => setScannerOpen(false)} activeOpacity={0.85}>
+                  <ClaySurface small radius={16} style={styles.ghostBtn}>
+                    <Text style={styles.ghostBtnText}>Cancel scan</Text>
+                  </ClaySurface>
                 </TouchableOpacity>
               </View>
             ) : !info ? (
               <View style={styles.body}>
-                <TouchableOpacity
-                  style={styles.qrScanBtn}
-                  onPress={openQrScanner}
-                  activeOpacity={0.85}
-                  disabled={busy}
-                >
-                  <Ionicons name="qr-code-outline" size={18} color="#0B1220" />
-                  <Text style={styles.qrScanBtnText}>Scan QR Code from PC</Text>
+                <TouchableOpacity onPress={openQrScanner} activeOpacity={0.85} disabled={busy}>
+                  <ClayCyanSurface radius={18} disabled={busy} style={styles.qrScanBtn}>
+                    <Ionicons name="qr-code-outline" size={18} color="#04101E" />
+                    <Text style={styles.qrScanBtnText}>Scan QR Code from PC</Text>
+                  </ClayCyanSurface>
                 </TouchableOpacity>
 
                 <Text style={styles.orDivider}>or enter manually</Text>
 
                 <Text style={styles.label}>PC address</Text>
-                <TextInput
-                  style={styles.input}
-                  value={url}
-                  onChangeText={setUrl}
-                  placeholder="http://192.168.1.5:47800"
-                  placeholderTextColor="#475569"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  editable={!busy}
-                />
+                <ClayInset radius={14} style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.input}
+                    value={url}
+                    onChangeText={setUrl}
+                    placeholder="http://192.168.1.5:47800"
+                    placeholderTextColor="#475569"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    editable={!busy}
+                  />
+                </ClayInset>
 
-                <Text style={[styles.label, { marginTop: 12 }]}>Pair code</Text>
-                <TextInput
-                  style={styles.input}
-                  value={code}
-                  onChangeText={(v) => setCode(v.replace(/[^0-9]/g, '').slice(0, 6))}
-                  placeholder="6 digit code"
-                  placeholderTextColor="#475569"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  editable={!busy}
-                />
+                <View style={styles.pairRow}>
+                  <View style={styles.pairCodeCol}>
+                    <Text style={styles.label}>Pair code</Text>
+                    <ClayInset radius={14} style={styles.inputWrap}>
+                      <TextInput
+                        style={styles.input}
+                        value={code}
+                        onChangeText={(v) => setCode(v.replace(/[^0-9]/g, '').slice(0, 6))}
+                        placeholder="6 digit code"
+                        placeholderTextColor="#475569"
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        editable={!busy}
+                      />
+                    </ClayInset>
+                  </View>
+                  <View style={styles.pairDeviceCol}>
+                    <Text style={styles.label} numberOfLines={1}>Phone folder on PC</Text>
+                    <ClayInset radius={14} style={styles.inputWrap}>
+                      <TextInput
+                        style={styles.input}
+                        value={deviceName}
+                        onChangeText={(v) => {
+                          setDeviceName(v);
+                          setDeviceSavedHint(false);
+                        }}
+                        placeholder="e.g. Vivo V29"
+                        placeholderTextColor="#475569"
+                        maxLength={50}
+                        editable={!busy}
+                      />
+                    </ClayInset>
+                  </View>
+                </View>
 
-                <Text style={[styles.label, { marginTop: 12 }]}>Phone folder name on PC</Text>
-                <TextInput
-                  style={styles.input}
-                  value={deviceName}
-                  onChangeText={(v) => {
-                    setDeviceName(v);
-                    setDeviceSavedHint(false);
-                  }}
-                  placeholder="e.g. Vivo V29 or Oppo Reno"
-                  placeholderTextColor="#475569"
-                  maxLength={50}
-                  editable={!busy}
-                />
-
-                <TouchableOpacity
-                  style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                  onPress={onConnect}
-                  activeOpacity={0.85}
-                  disabled={busy}
-                >
-                  {busy ? (
-                    <ActivityIndicator color="#0B1220" size="small" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Connect &amp; Trust PC</Text>
-                  )}
+                <TouchableOpacity onPress={onConnect} activeOpacity={0.85} disabled={busy} style={styles.primaryWrap}>
+                  <ClayCyanSurface radius={18} disabled={busy} style={styles.primaryBtn}>
+                    {busy ? (
+                      <ActivityIndicator color="#04101E" size="small" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Connect &amp; Trust PC</Text>
+                    )}
+                  </ClayCyanSurface>
                 </TouchableOpacity>
 
                 <Text style={styles.hint}>
-                  Open PC Cloud Backup on your PC and connect both devices to the same Wi-Fi.
+                  Open CloudVault PC on your PC and connect both devices to the same Wi-Fi.
                 </Text>
               </View>
             ) : (
               <View style={styles.body}>
-                <View style={styles.connectedBox}>
-                  <View style={styles.connectedRow}>
-                    {checkingSaved ? (
-                      <ActivityIndicator size="small" color="#7DD3FC" />
-                    ) : (
-                      <Ionicons name="checkmark-circle" size={18} color="#34D399" />
-                    )}
-                    <Text style={styles.connectedName} numberOfLines={1}>
-                      {info.hostName || 'PC'}
-                    </Text>
+                <ClayInset
+                  radius={20}
+                  style={[styles.connectedBox, modalPillState === 'offline' && styles.connectedBoxOffline]}
+                >
+                  <View style={styles.connectedHead}>
+                    <PcSyncPill state={modalPillState} fullWidth />
+                    {checkingSaved ? <ActivityIndicator size="small" color="#67E8F9" /> : null}
                   </View>
+                  <Text style={styles.connectedName} numberOfLines={1}>
+                    {info.hostName || 'PC'} · {modalPillState === 'syncing' ? 'Syncing' : pcOnline ? 'Online' : 'Offline'}
+                  </Text>
                   <Text style={styles.connectedMeta} numberOfLines={1}>{info.url}</Text>
                   <Text style={styles.connectedMeta} numberOfLines={2}>
                     {info.receiveDir || 'PC backup folder'}
                   </Text>
-                </View>
+                </ClayInset>
 
                 <View style={styles.deviceRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.label}>Phone folder name on PC</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={deviceName}
-                      onChangeText={(v) => {
-                        setDeviceName(v);
-                        setDeviceSavedHint(false);
-                      }}
-                      placeholder="e.g. Vivo V29 or Oppo Reno"
-                      placeholderTextColor="#475569"
-                      maxLength={50}
-                      editable={!busy}
-                    />
+                    <ClayInset radius={14} style={styles.inputWrap}>
+                      <TextInput
+                        style={styles.input}
+                        value={deviceName}
+                        onChangeText={(v) => {
+                          setDeviceName(v);
+                          setDeviceSavedHint(false);
+                        }}
+                        placeholder="e.g. Vivo V29 or Oppo Reno"
+                        placeholderTextColor="#475569"
+                        maxLength={50}
+                        editable={!busy}
+                      />
+                    </ClayInset>
                   </View>
                   <TouchableOpacity
-                    style={[styles.saveNameBtn, busy && styles.btnDisabled]}
                     onPress={async () => {
                       const savedName = await saveDeviceName(deviceName);
                       setDeviceName(savedName);
@@ -434,30 +460,46 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                     activeOpacity={0.85}
                     disabled={busy}
                   >
-                    <Text style={styles.saveNameBtnText}>{deviceSavedHint ? 'Saved' : 'Save'}</Text>
+                    <ClaySurface small radius={14} style={[styles.saveNameBtn, busy && styles.btnDisabled]}>
+                      <Text style={styles.saveNameBtnText}>{deviceSavedHint ? 'Saved' : 'Save'}</Text>
+                    </ClaySurface>
                   </TouchableOpacity>
                 </View>
 
-                <View style={styles.scopeRow}>
+                <ClayInset radius={999} style={styles.scopeRow}>
                   <TouchableOpacity
-                    style={[styles.scopeChip, scope === 'pending' && styles.scopeChipActive]}
+                    style={styles.flex1}
                     onPress={() => setScope('pending')}
                     disabled={busy}
+                    activeOpacity={0.85}
                   >
-                    <Text style={[styles.scopeText, scope === 'pending' && styles.scopeTextActive]}>
-                      New only ({pendingList.length})
-                    </Text>
+                    {scope === 'pending' ? (
+                      <ClayCyanSurface radius={999} style={styles.scopeChip}>
+                        <Text style={styles.scopeTextActive}>New only ({pendingList.length})</Text>
+                      </ClayCyanSurface>
+                    ) : (
+                      <View style={styles.scopeChip}>
+                        <Text style={styles.scopeText}>New only ({pendingList.length})</Text>
+                      </View>
+                    )}
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={[styles.scopeChip, scope === 'all' && styles.scopeChipActive]}
+                    style={styles.flex1}
                     onPress={() => setScope('all')}
                     disabled={busy}
+                    activeOpacity={0.85}
                   >
-                    <Text style={[styles.scopeText, scope === 'all' && styles.scopeTextActive]}>
-                      Verify all ({list.length})
-                    </Text>
+                    {scope === 'all' ? (
+                      <ClayCyanSurface radius={999} style={styles.scopeChip}>
+                        <Text style={styles.scopeTextActive}>Verify all ({list.length})</Text>
+                      </ClayCyanSurface>
+                    ) : (
+                      <View style={styles.scopeChip}>
+                        <Text style={styles.scopeText}>Verify all ({list.length})</Text>
+                      </View>
+                    )}
                   </TouchableOpacity>
-                </View>
+                </ClayInset>
 
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryText}>
@@ -476,9 +518,9 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                         {progress.current}/{progress.total}
                       </Text>
                     </View>
-                    <View style={styles.progressTrack}>
+                    <ClayInset radius={999} style={styles.progressTrack}>
                       <View style={[styles.progressFill, { width: `${percent}%` }]} />
-                    </View>
+                    </ClayInset>
                     <Text style={styles.progressMeta}>
                       Saved {progress.uploaded} · Skipped {progress.skipped} · Failed {progress.failed}
                     </Text>
@@ -486,21 +528,21 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                 ) : null}
 
                 {result ? (
-                  <View style={styles.resultBox}>
+                  <ClayInset radius={16} style={styles.resultBox}>
                     <Text style={styles.resultTitle}>Backup complete</Text>
                     <Text style={styles.resultText}>
                       Saved {result.uploaded} · Already on PC {result.skipped} · Failed {result.failed}
                     </Text>
-                  </View>
+                  </ClayInset>
                 ) : null}
 
-                <View style={styles.prefsBox}>
+                <ClayInset radius={18} style={styles.prefsBox}>
                   <View style={styles.prefRow}>
                     <Text style={styles.prefLabel}>Auto-backup on app open</Text>
                     <Switch
                       value={prefs.autoBackupEnabled}
                       onValueChange={(val) => updatePref({ autoBackupEnabled: val })}
-                      trackColor={{ false: '#334155', true: '#0284C7' }}
+                      trackColor={{ false: '#1E293B', true: '#0284C7' }}
                       thumbColor={prefs.autoBackupEnabled ? '#38BDF8' : '#94A3B8'}
                     />
                   </View>
@@ -509,7 +551,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                     <Switch
                       value={prefs.backgroundSyncEnabled}
                       onValueChange={(val) => updatePref({ backgroundSyncEnabled: val })}
-                      trackColor={{ false: '#334155', true: '#0284C7' }}
+                      trackColor={{ false: '#1E293B', true: '#0284C7' }}
                       thumbColor={prefs.backgroundSyncEnabled ? '#38BDF8' : '#94A3B8'}
                     />
                   </View>
@@ -518,34 +560,37 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                     <Switch
                       value={prefs.includeVideosInAuto}
                       onValueChange={(val) => updatePref({ includeVideosInAuto: val })}
-                      trackColor={{ false: '#334155', true: '#0284C7' }}
+                      trackColor={{ false: '#1E293B', true: '#0284C7' }}
                       thumbColor={prefs.includeVideosInAuto ? '#38BDF8' : '#94A3B8'}
                     />
                   </View>
-                </View>
+                </ClayInset>
 
                 <View style={styles.actions}>
                   <TouchableOpacity
-                    style={[styles.primaryBtn, styles.flex1, (!targetList.length || busy) && styles.btnDisabled]}
+                    style={styles.flex1}
                     onPress={onBackup}
                     activeOpacity={0.85}
                     disabled={!targetList.length || busy}
                   >
-                    {busy ? (
-                      <ActivityIndicator color="#0B1220" size="small" />
-                    ) : (
-                      <Text style={styles.primaryBtnText}>
-                        {targetList.length === 0 ? 'All Synced' : `Backup ${targetList.length} files`}
-                      </Text>
-                    )}
+                    <ClayCyanSurface radius={18} disabled={!targetList.length || busy} style={styles.primaryBtn}>
+                      {busy ? (
+                        <ActivityIndicator color="#04101E" size="small" />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>
+                          {targetList.length === 0 ? 'All Synced' : `Backup ${targetList.length} files`}
+                        </Text>
+                      )}
+                    </ClayCyanSurface>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={[styles.ghostBtn, styles.switchBtn, busy && styles.btnDisabled]}
                     onPress={onSwitchPc}
                     activeOpacity={0.85}
                     disabled={busy}
                   >
-                    <Text style={styles.ghostBtnText}>Change PC</Text>
+                    <ClaySurface small radius={16} style={[styles.ghostBtn, busy && styles.btnDisabled]}>
+                      <Text style={styles.ghostBtnText}>Change PC</Text>
+                    </ClaySurface>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -558,6 +603,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
               </View>
             ) : null}
           </ScrollView>
+          </ClaySurface>
         </SafeAreaView>
       </View>
     </Modal>
@@ -567,27 +613,59 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.92)',
+    backgroundColor: 'rgba(4, 7, 16, 0.84)',
     justifyContent: 'center',
     padding: 16,
   },
-  card: {
-    backgroundColor: '#0F172A',
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
+  safeWrap: {
+    width: '100%',
     maxHeight: '92%',
+    flexShrink: 1,
+    justifyContent: 'center',
+  },
+  cardWrap: {
+    width: '100%',
+    maxHeight: '100%',
+    flexShrink: 1,
+  },
+  card: {
+    padding: 0,
+    flexShrink: 1,
   },
   head: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    marginBottom: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    backgroundColor: 'rgba(11, 15, 29, 0.78)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.09)',
   },
+  scrollBody: { flexGrow: 0 },
+  scrollContent: { padding: 18 },
+  pairRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  pairCodeCol: { flex: 0.85 },
+  pairDeviceCol: { flex: 1.15 },
   headLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-  title: { color: '#E2E8F0', fontSize: 15, fontWeight: '900' },
+  headIcon: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeCircle: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   subtitle: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
   body: { gap: 4 },
   qrScanBtn: {
@@ -596,10 +674,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#38BDF8',
   },
-  qrScanBtnText: { color: '#0B1220', fontSize: 13, fontWeight: '900' },
+  qrScanBtnText: { color: '#04101E', fontSize: 13, fontWeight: '800' },
   orDivider: {
     color: '#64748B',
     fontSize: 11,
@@ -608,88 +684,66 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scannerBox: { gap: 10, alignItems: 'center' },
-  camera: { width: '100%', height: 260, borderRadius: 14, overflow: 'hidden' },
+  camera: { width: '100%', height: 260, borderRadius: 18, overflow: 'hidden' },
   scannerHint: { color: '#94A3B8', fontSize: 11.5, textAlign: 'center' },
-  label: { color: '#7DD3FC', fontSize: 11, fontWeight: '800', marginBottom: 6 },
+  label: { color: '#67E8F9', fontSize: 11, fontWeight: '700', marginBottom: 6 },
+  inputWrap: { paddingHorizontal: 12, paddingVertical: 2 },
   input: {
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.28)',
-    backgroundColor: 'rgba(2, 6, 23, 0.6)',
-    borderRadius: 11,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     color: '#E2E8F0',
     fontSize: 13,
   },
+  primaryWrap: { marginTop: 14 },
   primaryBtn: {
-    marginTop: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#38BDF8',
   },
-  primaryBtnText: { color: '#0B1220', fontSize: 13, fontWeight: '900' },
+  primaryBtnText: { color: '#04101E', fontSize: 13, fontWeight: '800' },
   btnDisabled: { opacity: 0.55 },
   hint: { color: '#64748B', fontSize: 11, lineHeight: 16, marginTop: 12 },
   connectedBox: {
     padding: 12,
-    borderRadius: 12,
-    backgroundColor: 'rgba(52, 211, 153, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(52, 211, 153, 0.25)',
-    gap: 4,
+    gap: 6,
   },
-  connectedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  connectedName: { color: '#A7F3D0', fontSize: 13, fontWeight: '800', flex: 1 },
+  connectedBoxOffline: {
+    borderBottomColor: 'rgba(251, 191, 36, 0.25)',
+  },
+  connectedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  connectedName: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
   connectedMeta: { color: '#94A3B8', fontSize: 10.5, lineHeight: 15 },
-  scopeRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  scopeRow: { flexDirection: 'row', gap: 6, marginTop: 12, padding: 5 },
   scopeChip: {
-    flex: 1,
     paddingVertical: 8,
     paddingHorizontal: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.25)',
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    borderRadius: 999,
     alignItems: 'center',
   },
-  scopeChipActive: { backgroundColor: 'rgba(56, 189, 248, 0.16)', borderColor: '#38BDF8' },
-  scopeText: { color: '#94A3B8', fontSize: 11.5, fontWeight: '700' },
-  scopeTextActive: { color: '#7DD3FC' },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
+  scopeText: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
+  scopeTextActive: { color: '#04101E', fontSize: 11.5, fontWeight: '700' },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
   summaryText: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
   progressBox: { marginTop: 12, gap: 6 },
   progressHead: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   progressText: { color: '#CBD5E1', fontSize: 11, flex: 1 },
-  progressCount: { color: '#7DD3FC', fontSize: 11, fontWeight: '800' },
+  progressCount: { color: '#67E8F9', fontSize: 11, fontWeight: '800' },
   progressTrack: {
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: 'rgba(30, 41, 59, 0.9)',
+    height: 8,
     overflow: 'hidden',
   },
-  progressFill: { height: '100%', borderRadius: 4, backgroundColor: '#38BDF8' },
+  progressFill: { height: '100%', borderRadius: 999, backgroundColor: '#38BDF8' },
   progressMeta: { color: '#94A3B8', fontSize: 10.5 },
   resultBox: {
     marginTop: 12,
     padding: 12,
-    borderRadius: 12,
-    backgroundColor: 'rgba(56, 189, 248, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
   },
-  resultTitle: { color: '#E0F2FE', fontSize: 12.5, fontWeight: '900' },
+  resultTitle: { color: '#67E8F9', fontSize: 12.5, fontWeight: '800' },
   resultText: { color: '#94A3B8', fontSize: 11, marginTop: 3 },
   prefsBox: {
     marginTop: 12,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: 'rgba(2, 6, 23, 0.45)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.14)',
   },
   prefRow: {
     flexDirection: 'row',
@@ -698,34 +752,26 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   prefLabel: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '600', flex: 1, paddingRight: 8 },
-  actions: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  actions: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 14 },
   flex1: { flex: 1 },
   ghostBtn: {
-    paddingVertical: 11,
+    paddingVertical: 12,
     paddingHorizontal: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
   },
-  switchBtn: { marginTop: 14 },
-  ghostBtnText: { color: '#7DD3FC', fontSize: 12, fontWeight: '800' },
+  ghostBtnText: { color: '#67E8F9', fontSize: 12, fontWeight: '700' },
   deviceRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 12 },
   saveNameBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 11,
-    backgroundColor: 'rgba(56, 189, 248, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.45)',
+    paddingVertical: 12,
   },
-  saveNameBtnText: { color: '#7DD3FC', fontSize: 12, fontWeight: '800' },
+  saveNameBtnText: { color: '#67E8F9', fontSize: 12, fontWeight: '700' },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
     marginTop: 12,
     padding: 10,
-    borderRadius: 11,
+    borderRadius: 14,
     backgroundColor: 'rgba(239, 68, 68, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(248, 113, 113, 0.3)',

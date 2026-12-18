@@ -26,7 +26,7 @@ function defaultReceiveDir() {
 }
 
 function generatePairCode() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 function loadConfig() {
@@ -157,10 +157,10 @@ function showMainWindow() {
 function createTray() {
   if (tray) return;
   tray = new Tray(path.join(__dirname, 'assets', 'tray.png'));
-  tray.setToolTip('PC Cloud Backup - running in background');
+  tray.setToolTip('CloudVault PC - running in background');
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open PC Cloud Backup', click: showMainWindow },
+      { label: 'Open CloudVault PC', click: showMainWindow },
       {
         label: 'Open Backup Folder',
         click: () => {
@@ -169,7 +169,7 @@ function createTray() {
       },
       { type: 'separator' },
       {
-        label: 'Quit PC Cloud Backup',
+        label: 'Quit CloudVault PC',
         click: () => {
           isQuitting = true;
           app.quit();
@@ -246,10 +246,24 @@ function setupAutoUpdater() {
 
 function resolveInsideReceiveDir(relPath) {
   if (!config?.receiveDir || !relPath) return null;
+  const raw = String(relPath);
+  if (raw.includes('\0')) return null;
+  const parts = raw.replace(/^[\\/]+/, '').split(/[\\/]+/).filter(Boolean);
+  if (!parts.length) return null;
   const root = path.resolve(config.receiveDir);
-  const target = path.resolve(root, ...String(relPath).replace(/^\/+/, '').split('/'));
+  const target = path.resolve(root, ...parts);
   const rel = path.relative(root, target);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  try {
+    if (fs.existsSync(target)) {
+      const realRoot = fs.realpathSync(root);
+      const realTarget = fs.realpathSync(target);
+      const realRel = path.relative(realRoot, realTarget);
+      if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) return null;
+    }
+  } catch {
+    return null;
+  }
   return target;
 }
 
@@ -260,15 +274,22 @@ function createWindow() {
     height: 740,
     minWidth: 780,
     minHeight: 580,
-    backgroundColor: '#030712',
-    title: 'PC Cloud Backup',
+    backgroundColor: '#e4e9f0',
+    title: 'CloudVault PC',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!String(url || '').startsWith('file://')) {
+      event.preventDefault();
+    }
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.on('close', (event) => {
@@ -278,7 +299,7 @@ function createWindow() {
     if (process.platform === 'win32' && tray && !trayHintShown) {
       trayHintShown = true;
       tray.displayBalloon({
-        title: 'PC Cloud Backup is still running',
+        title: 'CloudVault PC is still running',
         content: 'Phone backup continues. Open the tray icon to show the app again.',
       });
     }
@@ -425,8 +446,11 @@ if (!gotLock) {
 
     ipcMain.handle('allow-firewall', async () => {
       if (process.platform !== 'win32') return { ok: false, error: 'Windows only.' };
-      const port = backupServer?.getState()?.port || 47800;
-      const cmd = `netsh advfirewall firewall delete rule name="PC Cloud Backup" >$null 2>&1; netsh advfirewall firewall add rule name="PC Cloud Backup" dir=in action=allow protocol=TCP localport=${Number(port)}`;
+      const port = Number(backupServer?.getState()?.port || 47800);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+        return { ok: false, error: 'Invalid backup server port.' };
+      }
+      const cmd = `netsh advfirewall firewall delete rule name="PC Cloud Backup" >nul 2>&1 & netsh advfirewall firewall add rule name="PC Cloud Backup" dir=in action=allow protocol=TCP localport=${port}`;
       return new Promise((resolve) => {
         execFile(
           'powershell.exe',
