@@ -34,6 +34,7 @@ const RULES = [
   [/स्वतंत्रता दिवस/, '🇮🇳', 'sway'],
   [/गांधी जयंती/, '🧘', 'sway'],
   [/अंबेडकर जयंती/, '📖', 'pulse'],
+  [/क्रिसमस|Christmas/i, '🎄', 'glow'],
 
   // eclipses — the dimming loop is what sells them
   [/चंद्र ग्रहण/, '🌘', 'dim'],
@@ -157,6 +158,7 @@ const ICON_BY_KEY = {
   guru_nanak_jayanti: ['🙏', 'glow'],
   dev_diwali: ['🪔', 'flicker'],
   tripuri_purnima: ['🔱', 'pulse'],
+  christmas: ['🎄', 'glow'],
 };
 
 // Fallback per festival type, for a name the list above has not seen yet

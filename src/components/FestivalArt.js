@@ -24,6 +24,7 @@ import Svg, {
 // Ordered, most specific first. The key picks both the picture and the palette.
 const ART_RULES = [
   [/गणतंत्र दिवस|स्वतंत्रता दिवस|गांधी जयंती|अंबेडकर जयंती/, 'tiranga'],
+  [/क्रिसमस|Christmas/i, 'christmas'],
   [/ग्रहण/, 'eclipse'],
   [/दिवाली|नरक चतुर्दशी|दीप|धनतेरस|बैक|छठ/, 'deep'],
   [/संक्रांति|दक्षिणायन|उत्तरायण|सूर्य/, 'sun'],
@@ -108,6 +109,7 @@ const ART_BY_KEY = {
   guru_nanak_jayanti: 'flag',
   dev_diwali: 'deep',
   tripuri_purnima: 'trishul',
+  christmas: 'christmas',
 };
 
 // Fallback per festival type, for a name the list above has not seen
@@ -136,6 +138,7 @@ const PALETTES = {
   // saffron into green, so the card itself reads as the tricolour
   tiranga: { bg: ['#602A06', '#9A5108', '#124F2C'], ink: '#FFF8E7' },
   eclipse: { bg: ['#080B14', '#1F2937', '#475569'], ink: '#E5EAF2' },
+  christmas: { bg: ['#09281D', '#14532D', '#991B1B'], ink: '#FEF9C3' },
   toran: { bg: ['#2B0F14', '#4A1220', '#6B1A24'], ink: '#FDE68A' },
 };
 
@@ -333,6 +336,21 @@ function Scene({ art }) {
         <Circle cx="72" cy="48" r="30" fill="#0B1220" />
         <Circle cx="30" cy="90" r="2.4" fill="#E2E8F0" opacity="0.8" />
         <Circle cx="104" cy="24" r="1.8" fill="#E2E8F0" opacity="0.7" />
+      </G>
+    );
+  }
+  if (art === 'christmas') {
+    return (
+      <G>
+        <Path d="M60 14 L82 46 L70 46 L88 70 L74 70 L94 92 L26 92 L46 70 L32 70 L50 46 L38 46Z" fill="#166534" />
+        <Path d="M60 14 L78 46 L68 46 L82 70 L71 70 L87 92 L60 92Z" fill="#15803D" opacity="0.7" />
+        <Path d="M54 92 L66 92 L66 104 L54 104Z" fill="#78350F" />
+        <Circle cx="60" cy="12" r="5" fill="#FDE047" />
+        <Circle cx="52" cy="54" r="3" fill="#EF4444" />
+        <Circle cx="68" cy="60" r="3" fill="#FBBF24" />
+        <Circle cx="46" cy="80" r="3.2" fill="#FDE047" />
+        <Circle cx="63" cy="78" r="3.2" fill="#EF4444" />
+        <Circle cx="76" cy="83" r="3" fill="#60A5FA" />
       </G>
     );
   }
