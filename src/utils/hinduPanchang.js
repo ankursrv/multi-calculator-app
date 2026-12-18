@@ -46,12 +46,14 @@ const NATIONAL_DAYS = {
   '8-15': 'स्वतंत्रता दिवस',
   '10-2': 'गांधी जयंती',
   '4-14': 'अंबेडकर जयंती',
+  '12-25': 'क्रिसमस',
 };
 const NATIONAL_DAYS_EN = {
   '1-26': 'Republic Day',
   '8-15': 'Independence Day',
   '10-2': 'Gandhi Jayanti',
   '4-14': 'Ambedkar Jayanti',
+  '12-25': 'Christmas',
 };
 // Same language-independent keys the engine uses, so icon/art lookup survives
 // a HI/EN switch even for these hand-added, fixed-date festivals.
@@ -60,6 +62,7 @@ const NATIONAL_KEYS = {
   '8-15': 'independence_day',
   '10-2': 'gandhi_jayanti',
   '4-14': 'ambedkar_jayanti',
+  '12-25': 'christmas',
 };
 
 // Kartik Purnima observances the panchang engine does not ship. They follow the
