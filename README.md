@@ -152,6 +152,36 @@ npx eas-cli build -p android --profile production
 
 ---
 
+## PC Cloud Backup (Desktop Companion — `pc-claude-storage`)
+
+The desktop app runs a local HTTP server (`port 47800`) and saves phone files per device into `Documents/PC Cloud Backup` on Windows. Phone and PC connect over the same Wi-Fi (via QR code scan or LAN IP + 6-digit pair code).
+
+### Run locally (development)
+```bash
+cd desktop
+npm install
+npm start
+```
+
+- **Phone ↔ PC Sync**: Open **PC Cloud Storage** → **Connect**, scan the QR code (or enter the address & 6-digit code), then tap **Backup**.
+- **Strict Deduplication**: Identical file bytes (`sha256`) per device are automatically skipped across folders and re-picks so duplicate copies are never saved.
+- **Tray Background Service**: Closing the desktop window minimizes to the Windows system tray while the backup server stays active. Use **Quit CloudVault PC** in the tray menu to stop the server.
+- **Auto-Updates**: Packaged installer builds check for new GitHub Releases automatically via `electron-updater`.
+
+### AI backup summary (optional, RouterPlus)
+The desktop server can summarize the backup library with one AI call to RouterPlus (`https://api.routerplus.com/v1`) when `ROUTERPLUS_API_KEY` is set in the desktop app environment (see `.env.example` — keep the key on the PC only, never with `EXPO_PUBLIC_`). Before the first call, add at least $25 of credit at https://app.routerplus.com/console/billing , then call `POST /api/ai/summary` with a paired device token or pair code.
+
+### Test & release desktop app
+```bash
+npm --prefix desktop test
+
+# Publish Windows installer via GitHub Actions
+git tag desktop-v0.1.6
+git push origin desktop-v0.1.6
+```
+
+---
+
 ## License
 
 This project is licensed under the **MIT License** — see [LICENSE](./LICENSE) for details.
