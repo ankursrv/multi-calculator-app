@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'"
+    />
+    <title>CloudVault PC — Zero-Limit Personal Cloud</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- Header & Navigation -->
+      <header class="app-header">
+        <div class="topbar">
+          <div class="brand">
+            <div class="brand-icon neu-btn-primary" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" stroke-linecap="round" stroke-linejoin="round" />
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96" stroke-linecap="round" stroke-linejoin="round" />
+                <line x1="12" y1="22.08" x2="12" y2="12" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <div>
+              <h1>CloudVault PC</h1>
+              <p>Zero-Limit Personal Cloud · Wi-Fi &amp; Internet Sync</p>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <div id="transferPill" class="transfer-pill neu-raised-sm hidden">
+              <span class="pulse"></span>
+              <span id="transferText">Receiving...</span>
+            </div>
+            <div
+              id="sync-pill"
+              class="neu-raised-sm sync-pill"
+              data-state="offline"
+              role="status"
+              aria-label="Phone to PC sync status: Offline"
+              title="Phone to PC sync status: Checking..."
+            >
+              <!-- Phone Icon Badge (z-10 so connector passes behind) -->
+              <span class="sync-node sync-node--phone" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="2" width="12" height="20" rx="2" ry="2"></rect>
+                  <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                </svg>
+              </span>
+
+              <!-- Connector Track (z-0: dotted line + animated packets pass underneath icons) -->
+              <span class="sync-track" aria-hidden="true">
+                <span class="sync-track__line"></span>
+                <span class="sync-track__packet sync-track__packet--1"></span>
+                <span class="sync-track__packet sync-track__packet--2"></span>
+                <span class="sync-track__offline-mark">×</span>
+              </span>
+
+              <!-- PC Icon Badge (z-10) -->
+              <span class="sync-node sync-node--pc" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+              </span>
+
+              <!-- Syncing Rotating Badge -->
+              <span class="sync-spinner" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+                  <path d="M16 16h5v5"></path>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="tabs" role="tablist" aria-label="Dashboard Navigation">
+          <button class="tab active" data-tab="connect" type="button">Connect &amp; Status</button>
+          <button class="tab" data-tab="drive" type="button">PC Drive Browser</button>
+          <button class="tab" data-tab="settings" type="button">Storage &amp; Settings</button>
+        </nav>
+      </header>
+
+      <!-- TAB 1: Connect & Status -->
+      <main id="tab-connect" class="content tab-panel active">
+        <section class="neu-card pair-card">
+          <div class="card-head">
+            <div>
+              <div class="eyebrow-row">
+                <span class="pulse-dot"></span>
+                <span class="eyebrow">Pair Your Phone</span>
+              </div>
+              <h2 class="pair-title">Scan QR or enter address in the phone app</h2>
+            </div>
+
+            <div class="device-pill neu-raised-sm" title="PC Name">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+              <span id="hostName">This PC</span>
+            </div>
+          </div>
+
+          <div class="pair-body">
+            <div class="qr-container neu-raised-sm">
+              <div class="qr-inner">
+                <img id="qrImage" alt="Pair QR code" class="qr-img hidden" />
+                <div id="qrPlaceholder" class="qr-placeholder">Generating QR...</div>
+              </div>
+            </div>
+
+            <div class="pair-right">
+              <div class="unified-well neu-inset">
+                <div class="address-section">
+                  <div class="address-meta">
+                    <div id="addressLabel" class="eyebrow">Wi-Fi Address</div>
+                    <div class="address-url" id="addressText">Detecting network...</div>
+                  </div>
+                  <div class="address-actions">
+                    <button
+                      id="switchAddressBtn"
+                      class="icon-btn neu-btn hidden"
+                      type="button"
+                      title="Switch network adapter"
+                      aria-label="Switch network adapter"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <polyline points="17 1 21 5 17 9" />
+                        <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                        <polyline points="7 23 3 19 7 15" />
+                        <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                      </svg>
+                    </button>
+                    <button
+                      id="copyAddressBtn"
+                      class="icon-btn neu-btn"
+                      type="button"
+                      title="Copy Wi-Fi Address"
+                      aria-label="Copy Wi-Fi Address"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="animated-gradient-divider" aria-hidden="true"></div>
+
+                <div class="pair-section">
+                  <div class="pair-left">
+                    <span class="eyebrow">Pair Code</span>
+                    <div class="otp-digits" id="otpDigits">
+                      <span class="otp-cell neu-inset-sm">-</span>
+                      <span class="otp-cell neu-inset-sm">-</span>
+                      <span class="otp-cell neu-inset-sm">-</span>
+                      <span class="otp-cell neu-inset-sm">-</span>
+                      <span class="otp-cell neu-inset-sm">-</span>
+                      <span class="otp-cell neu-inset-sm">-</span>
+                    </div>
+                  </div>
+
+                  <div class="pair-actions-col">
+                    <button
+                      id="copyCodeBtn"
+                      class="icon-btn neu-btn"
+                      type="button"
+                      title="Copy Pair Code"
+                      aria-label="Copy Pair Code"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                    </button>
+                    <button
+                      id="regenCodeBtn"
+                      class="icon-btn neu-btn"
+                      type="button"
+                      title="Generate new pair code"
+                      aria-label="Generate new pair code"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <polyline points="23 4 23 10 17 10" />
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="info-banner neu-inset">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="16" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12.01" y2="8" />
+                </svg>
+                <span>Phone and PC must be on the same Wi-Fi. Once paired, your phone connects automatically even if you close this window (it stays in the system tray).</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="stats-grid">
+          <div class="neu-card stat-card folder-card">
+            <span class="eyebrow">Backup Folder</span>
+            <div class="folder-main">
+              <button
+                id="folderPathBtn"
+                class="folder-path-btn"
+                type="button"
+                title="Click to change backup folder"
+              >
+                <span class="folder-path" id="folderPath">-</span>
+              </button>
+              <button id="openFolderIconBtn" class="folder-badge-btn" type="button" title="Open backup folder">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="neu-card stat-card">
+            <span class="eyebrow">Files Backed Up</span>
+            <div>
+              <strong id="fileCount" class="stat-big">0</strong>
+              <div class="muted" id="totalSize">0 B</div>
+            </div>
+          </div>
+
+          <div class="neu-card stat-card">
+            <span class="eyebrow">Last Backup</span>
+            <div>
+              <strong id="lastBackup" class="stat-medium">Never</strong>
+              <div class="muted" id="serverVersion">-</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="neu-card">
+          <div class="section-head">
+            <div>
+              <span class="eyebrow">Phone Folders</span>
+              <h3>Backups by device</h3>
+            </div>
+            <span id="deviceFoldersCount" class="muted">0 folders</span>
+          </div>
+          <div id="deviceFoldersEmpty" class="empty-well neu-inset">
+            Each phone automatically gets its own folder (e.g. Vivo, Oppo). Back up a phone to see its folder here.
+          </div>
+          <div id="deviceFoldersList" class="breakdown-grid"></div>
+        </section>
+
+        <section class="neu-card">
+          <div class="section-head">
+            <div>
+              <span class="eyebrow">Paired Phones</span>
+              <h3>Trusted devices</h3>
+            </div>
+            <span id="devicesCount" class="muted">0 devices</span>
+          </div>
+          <div id="devicesEmpty" class="empty-well neu-inset">
+            No phones paired yet. Scan the QR code or enter the pair code on your phone.
+          </div>
+          <div id="devicesList" class="item-list"></div>
+        </section>
+
+        <section class="neu-card">
+          <div class="section-head">
+            <div>
+              <span class="eyebrow">Activity</span>
+              <h3>Recent uploads</h3>
+            </div>
+            <span id="recentCount" class="muted">0 files</span>
+          </div>
+          <div id="recentEmpty" class="empty-well neu-inset">
+            No files yet. Back up from the phone app to see files here.
+          </div>
+          <div id="recentList" class="item-list"></div>
+        </section>
+      </main>
+
+      <!-- TAB 2: PC Drive Browser -->
+      <main id="tab-drive" class="content tab-panel">
+        <section class="neu-card">
+          <div class="section-head">
+            <div>
+              <span class="eyebrow">Personal Cloud Explorer</span>
+              <h3>Browse backed-up files on this PC</h3>
+            </div>
+            <span id="driveSummary" class="muted">0 files</span>
+          </div>
+
+          <div class="drive-toolbar">
+            <input
+              id="driveSearch"
+              class="search-input neu-inset"
+              type="search"
+              placeholder="Search backed-up photos, docs, folders, devices..."
+            />
+            <button id="refreshDriveBtn" class="btn" type="button">Refresh</button>
+          </div>
+
+          <div id="driveDevices" class="cat-pills hidden"></div>
+          <div id="driveCats" class="cat-pills">
+            <button class="cat-pill active" data-cat="all" type="button">All</button>
+            <button class="cat-pill" data-cat="photo" type="button">Photos</button>
+            <button class="cat-pill" data-cat="video" type="button">Videos</button>
+            <button class="cat-pill" data-cat="screenshot" type="button">Screenshots</button>
+            <button class="cat-pill" data-cat="whatsapp" type="button">WhatsApp</button>
+            <button class="cat-pill" data-cat="pdf" type="button">Documents</button>
+            <button class="cat-pill" data-cat="audio" type="button">Audio</button>
+            <button class="cat-pill" data-cat="archive" type="button">Zip / APK</button>
+          </div>
+
+          <div id="driveEmpty" class="empty-well neu-inset hidden">No backed-up files match this filter.</div>
+          <div id="driveList" class="item-list drive-list"></div>
+        </section>
+      </main>
+
+      <!-- TAB 3: Storage & Settings -->
+      <main id="tab-settings" class="content tab-panel">
+        <section class="neu-card">
+          <span class="eyebrow">Drive Capacity</span>
+          <h3>PC storage health</h3>
+          <div class="disk-bar-wrap">
+            <div class="disk-track neu-inset-sm">
+              <div id="diskFill" class="disk-fill"></div>
+            </div>
+            <div class="disk-meta">
+              <span id="diskUsedText">-</span>
+              <span id="diskFreeText">-</span>
+            </div>
+          </div>
+          <div id="categoryBreakdown" class="breakdown-grid"></div>
+        </section>
+
+        <section class="neu-card settings-card">
+          <span class="eyebrow">Preferences</span>
+          <h3>Backup &amp; Windows integration</h3>
+
+          <div class="toggle-row">
+            <div class="toggle-main">
+              <strong>Backup folder location</strong>
+              <button
+                id="settingsFolderPathBtn"
+                class="folder-path-btn"
+                type="button"
+                title="Click to change backup folder"
+              >
+                <p id="settingsFolderPath">-</p>
+              </button>
+            </div>
+            <button
+              id="settingsOpenFolderIconBtn"
+              class="folder-badge-btn"
+              type="button"
+              title="Open backup folder"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Start automatically with Windows</strong>
+              <p>Keep the backup server ready in the tray whenever your PC turns on.</p>
+            </div>
+            <input id="autoStartToggle" class="neu-switch" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Embed "Cloud Backup" watermark on PC files</strong>
+              <p>Off by default so original photos &amp; PDFs stay 100% untouched. Turn on only if you want visible stamps on saved copies.</p>
+            </div>
+            <input id="watermarkToggle" class="neu-switch" type="checkbox" />
+          </label>
+
+          <div class="toggle-row">
+            <div>
+              <strong>Windows Firewall access (Port 47800)</strong>
+              <p>If your phone says "PC is not answering" on the same Wi-Fi, allow incoming LAN traffic here.</p>
+            </div>
+            <button id="firewallBtn" class="btn" type="button">Allow in Firewall</button>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <strong>App updates (GitHub Releases)</strong>
+              <p id="updateStatusText">Checking version...</p>
+            </div>
+            <button id="checkUpdatesBtn" class="btn primary" type="button">Check for updates</button>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="renderer.js"></script>
+  </body>
+</html>

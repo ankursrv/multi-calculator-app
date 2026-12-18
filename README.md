@@ -145,10 +145,64 @@ npx eas-cli build -p android --profile preview
 # Trigger preview APK build in the background (non-blocking)
 npx eas-cli build -p android --profile preview --no-wait
 
-# Trigger development client or production builds
-npx eas-cli build -p android --profile development
-npx eas-cli build -p android --profile production
+## 💻 PC Cloud Backup (desktop app)
+
+The desktop app runs a small local server and saves phone files into
+`Documents/PC Cloud Backup` on the PC. Phone and PC must be on the same Wi-Fi.
+
+### Run locally (development)
+```bash
+cd desktop
+npm install
+npm start
 ```
+The desktop window shows the PC address and a 6 digit pair code. On the phone,
+open **PC Cloud Storage** → **Backup to PC**, enter the address and code, then
+tap **Backup**.
+
+The backup folder is shown in the desktop window. Use **Change folder** to pick
+any drive or folder. The app remembers this choice after restart.
+
+After the first successful connect, the phone remembers the PC. When the app
+opens again, new files upload automatically to the PC. You can still tap
+**Backup** any time to run a manual backup.
+
+Closing the desktop window does not stop the backup server. The app stays in
+the PC tray, and the phone backup continues. Open the tray icon to show the
+window again. Use **Quit PC Cloud Backup** in the tray menu to stop the server.
+
+The installed app checks for updates automatically. When a new release is ready,
+it asks to restart and install. One-time manual install of the first build with
+the updater is needed; later releases update from the app.
+
+### AI backup summary (optional, RouterPlus)
+The desktop server can summarize the backup library with one AI call to
+RouterPlus (`https://api.routerplus.com/v1`). It reads `ROUTERPLUS_API_KEY`
+from the environment of the desktop app (see `.env.example`). The key stays on
+the PC. Never put it in the phone app or add the `EXPO_PUBLIC_` prefix.
+
+Before the first call, add at least $25 of credit at
+https://app.routerplus.com/console/billing . Signup gives no free credit.
+Then start the desktop app with the key set and call `POST /api/ai/summary`
+with a paired device token or the pair code. If RouterPlus answers with
+`insufficient_quota`, add credit; the app does not retry that call.
+### Test the desktop server
+```bash
+cd desktop
+npm test
+```
+
+### Publish a desktop release
+Push a version tag. GitHub Actions builds the Windows installer and attaches it
+to the GitHub Release.
+```bash
+git tag desktop-v0.1.0
+git push origin desktop-v0.1.0
+```
+The installer file is named `PC-Cloud-Backup-Setup-<version>.exe`.
+
+## 📄 License
+MIT License
 
 ---
 

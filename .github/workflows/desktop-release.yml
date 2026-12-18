@@ -1,0 +1,44 @@
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test server
+        run: npm test
+
+      - name: Build Windows installer
+        run: npm run dist
+
+      - name: Publish installer to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "PC Cloud Backup ${TAG#desktop-}" --generate-notes
+          fi
+          gh release upload "$TAG" dist/PC-Cloud-Backup-Setup-*.exe dist/PC-Cloud-Backup-Setup-*.exe.blockmap dist/latest.yml --clobber

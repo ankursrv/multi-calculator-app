@@ -23,6 +23,15 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true,
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }\n-keep class androidx.work.** { *; }"
+          }
+        }
+      ],
       "expo-font",
       "expo-sharing",
       "expo-status-bar",
@@ -34,6 +43,19 @@
         }
       ],
       [
+        "expo-media-library",
+        {
+          "photosPermission": "App ko aapki photos dikhane ke liye gallery access chahiye.",
+          "savePhotosPermission": "App ko photos save karne ke liye gallery access chahiye.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "photo",
+            "video",
+            "audio"
+          ]
+        }
+      ],
+      [
         "expo-notifications",
         {
           "sounds": [
@@ -42,7 +64,15 @@
             "./assets/sounds/urgent_ring.wav"
           ]
         }
-      ]
+      ],
+      "expo-background-task",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to scan the PC backup QR code."
+        }
+      ],
+      "expo-asset"
     ],
     "extra": {
       "eas": {

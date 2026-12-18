@@ -19,6 +19,7 @@ import KhataCardGlow from '../components/KhataCardGlow';
 import GoldRateCardGlow from '../components/GoldRateCardGlow';
 import TyohaarCardGlow from '../components/TyohaarCardGlow';
 import StockMarketCardGlow from '../components/StockMarketCardGlow';
+import PcStorageCardGlow from '../components/PcStorageCardGlow';
 import ProfileMenuModal from '../components/ProfileMenuModal';
 import LoginModal from '../components/LoginModal';
 import EditProfileModal from '../components/EditProfileModal';
@@ -423,6 +424,49 @@ export default function HomeScreen({ onSelectScreen }) {
                 name="chevron-forward"
                 size={26}
                 color="#34D399"
+                style={{ marginLeft: 8 }}
+              />
+            </LinearGradient>
+          </TouchableOpacity>
+
+          {/* PC Cloud Storage — phone ki saari files category wise */}
+          <TouchableOpacity
+            style={styles.pcStorageCardWrapper}
+            onPress={() => onSelectScreen('phonefiles')}
+            activeOpacity={0.85}
+          >
+            <LinearGradient
+              colors={['#0B1220', '#131B3A', '#1B2A6B']}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0, y: 0.1 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.pcStorageCardGradient}
+            >
+              <PcStorageCardGlow />
+
+              <LinearGradient
+                colors={['#38BDF8', '#6366F1']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0.2, y: 1 }}
+                style={styles.pcStorageIconBox}
+              >
+                <MaterialCommunityIcons name="folder-multiple" size={30} color="#FFFFFF" />
+              </LinearGradient>
+
+              <View style={styles.pcStorageCardBody}>
+                <Text style={styles.pcStorageCardTitle}>PC Cloud Storage</Text>
+                <Text style={styles.pcStorageCardDescHindi} numberOfLines={1}>
+                  Phone ki saari files — photos, videos, docs, PDF
+                </Text>
+                <Text style={styles.pcStorageCardDescEng} numberOfLines={1}>
+                  Categories · Screenshots · WhatsApp · Instagram · Share
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={26}
+                color="#7DD3FC"
                 style={{ marginLeft: 8 }}
               />
             </LinearGradient>
@@ -997,6 +1041,63 @@ const styles = StyleSheet.create({
   stockCardDescEng: {
     fontSize: 11,
     color: '#34D399',
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  pcStorageCardWrapper: {
+    borderRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 0,
+    elevation: 0,
+    shadowColor: 'transparent',
+    shadowOpacity: 0,
+  },
+  pcStorageCardGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    minHeight: 88,
+    maxHeight: 104,
+    position: 'relative',
+    overflow: 'hidden',
+    ...(Platform.OS === 'web' && {
+      backgroundImage:
+        'radial-gradient(ellipse at 100% 100%, rgba(99, 102, 241, 0.4) 0%, rgba(56, 189, 248, 0) 55%), linear-gradient(115deg, #0B1220 0%, #131B3A 55%, #1B2A6B 100%)',
+    }),
+  },
+  pcStorageIconBox: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+    shadowColor: '#6366F1',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  pcStorageCardBody: {
+    flex: 1,
+  },
+  pcStorageCardTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+    marginBottom: 6,
+  },
+  pcStorageCardDescHindi: {
+    fontSize: 12.5,
+    color: '#F8FAFC',
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  pcStorageCardDescEng: {
+    fontSize: 11,
+    color: '#A5B4FC',
     fontWeight: '600',
     marginTop: 3,
   },

@@ -23,6 +23,7 @@ import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
 import { PriceAlertProvider } from './src/context/PriceAlertContext';
 import { DEFAULT_CITY, getGrahaRashiChakra, warmPanchangDays } from './src/utils/hinduPanchang';
 import SideDrawer from './src/components/SideDrawer';
+import PcAutoBackupRunner from './src/components/PcAutoBackupRunner';
 
 // Screens
 import HomeScreen from './src/screens/HomeScreen';
@@ -38,6 +39,7 @@ import GoldRateScreen from './src/screens/GoldRateScreen';
 import TyohaarCalendarScreen from './src/screens/TyohaarCalendarScreen';
 import StockMarketScreen from './src/screens/StockMarketScreen';
 import OrderDetailsScreen from './src/screens/OrderDetailsScreen';
+import PhoneStorageScreen from './src/screens/PhoneStorageScreen';
 
 // Global Web Style to remove focus-visible outlines from all input boxes
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -398,6 +400,10 @@ function MainApp() {
           <StockMarketScreen onBack={() => goBack()} />
           )}
 
+          {currentScreen === 'phonefiles' && (
+          <PhoneStorageScreen onBack={() => goBack()} />
+          )}
+
           {currentScreen === 'order-details' && (
             <OrderDetailsScreen
               order={orderForDetails}
@@ -549,6 +555,7 @@ function MainApp() {
             onClose={() => setDrawerOpen(false)}
             onOpenOrderDetails={navigateToOrderDetails}
           />
+          <PcAutoBackupRunner />
         </View>
       </DrawerContext.Provider>
     );
@@ -556,16 +563,48 @@ function MainApp() {
 
   export default function App() {
     return (
-      <SafeAreaProvider>
-        <AuthProvider>
-          <LanguageProvider>
-            <PriceAlertProvider>
-              <MainApp />
-            </PriceAlertProvider>
-          </LanguageProvider>
-        </AuthProvider>
-      </SafeAreaProvider>
+      <AppErrorBoundary>
+        <SafeAreaProvider>
+          <AuthProvider>
+            <LanguageProvider>
+              <PriceAlertProvider>
+                <MainApp />
+              </PriceAlertProvider>
+            </LanguageProvider>
+          </AuthProvider>
+        </SafeAreaProvider>
+      </AppErrorBoundary>
     );
+  }
+
+  class AppErrorBoundary extends React.Component {
+    constructor(props) {
+      super(props);
+      this.state = { error: null };
+    }
+
+    static getDerivedStateFromError(error) {
+      return { error };
+    }
+
+    render() {
+      if (this.state.error) {
+        return (
+          <View style={styles.crashBox}>
+            <Text style={styles.crashTitle}>App Error</Text>
+            <Text style={styles.crashMsg}>{String(this.state.error?.message || this.state.error)}</Text>
+            <TouchableOpacity
+              style={styles.crashBtn}
+              onPress={() => this.setState({ error: null })}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.crashBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        );
+      }
+      return this.props.children;
+    }
   }
 
   const styles = StyleSheet.create({
@@ -677,5 +716,36 @@ function MainApp() {
       width: 20,
       height: 3,
       borderRadius: 2,
+    },
+    crashBox: {
+      flex: 1,
+      backgroundColor: '#030712',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 24,
+      gap: 12,
+    },
+    crashTitle: {
+      color: '#FCA5A5',
+      fontSize: 18,
+      fontWeight: '800',
+    },
+    crashMsg: {
+      color: '#CBD5E1',
+      fontSize: 13,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    crashBtn: {
+      marginTop: 8,
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: '#38BDF8',
+    },
+    crashBtnText: {
+      color: '#0B1220',
+      fontSize: 13,
+      fontWeight: '800',
     },
   });
