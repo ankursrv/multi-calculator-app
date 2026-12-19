@@ -23,6 +23,7 @@ import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
 import { PriceAlertProvider } from './src/context/PriceAlertContext';
 import { DEFAULT_CITY, getGrahaRashiChakra, warmPanchangDays } from './src/utils/hinduPanchang';
 import SideDrawer from './src/components/SideDrawer';
+import './src/lib/pcBackgroundTask';
 import PcAutoBackupRunner from './src/components/PcAutoBackupRunner';
 
 // Screens

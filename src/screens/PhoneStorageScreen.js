@@ -247,7 +247,7 @@ export default function PhoneStorageScreen({ onBack }) {
   const [previewPdfBase64, setPreviewPdfBase64] = useState('');
   const [previewPdfLoading, setPreviewPdfLoading] = useState(false);
   const [previewPdfError, setPreviewPdfError] = useState('');
-  const [previewActionBusy, setPreviewActionBusy] = useState(false);
+  const [previewBusyAction, setPreviewBusyAction] = useState(null);
 
   const [pcStatus, setPcStatus] = useState({ state: 'checking', hostName: '', url: '' });
   const [syncActivity, setSyncActivity] = useState({ active: false, fileName: '', current: 0, total: 0 });
@@ -520,11 +520,12 @@ export default function PhoneStorageScreen({ onBack }) {
     setPreviewPdfBase64('');
     setPreviewPdfLoading(false);
     setPreviewPdfError('');
+    setPreviewBusyAction(null);
   }, []);
 
   const onSharePreview = async (item) => {
-    if (!item || previewActionBusy) return;
-    setPreviewActionBusy(true);
+    if (!item || previewBusyAction) return;
+    setPreviewBusyAction('share');
     let tempUri = '';
     let sharedOk = false;
     try {
@@ -555,17 +556,17 @@ export default function PhoneStorageScreen({ onBack }) {
           FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => { });
         }
       }
-      if (mountedRef.current) setPreviewActionBusy(false);
+      if (mountedRef.current) setPreviewBusyAction(null);
     }
   };
 
   const onBackupSingle = async (item) => {
-    if (!item || previewActionBusy) return;
+    if (!item || previewBusyAction) return;
     if (!savedConn || pcStatus.state !== 'online') {
       setBackupOpen(true);
       return;
     }
-    setPreviewActionBusy(true);
+    setPreviewBusyAction('backup');
     try {
       const activeDevice = await loadDeviceName();
       const res = await uploadItem(savedConn, savedConn.pairCode, item, activeDevice);
@@ -577,7 +578,7 @@ export default function PhoneStorageScreen({ onBack }) {
     } catch (err) {
       Alert.alert('Backup failed', err?.message || 'Could not upload to PC.');
     } finally {
-      if (mountedRef.current) setPreviewActionBusy(false);
+      if (mountedRef.current) setPreviewBusyAction(null);
     }
   };
 
@@ -1360,7 +1361,7 @@ export default function PhoneStorageScreen({ onBack }) {
                     <TouchableOpacity
                       style={styles.openBtn}
                       onPress={() => onSharePreview(preview)}
-                      disabled={previewActionBusy}
+                      disabled={!!previewBusyAction}
                     >
                       <Ionicons name="open-outline" size={16} color="#0B1220" />
                       <Text style={styles.openBtnText}>Open in PDF App</Text>
@@ -1424,9 +1425,9 @@ export default function PhoneStorageScreen({ onBack }) {
                 style={styles.shareBtn}
                 onPress={() => onSharePreview(preview)}
                 activeOpacity={0.85}
-                disabled={previewActionBusy}
+                disabled={!!previewBusyAction}
               >
-                {previewActionBusy ? (
+                {previewBusyAction === 'share' ? (
                   <ActivityIndicator size="small" color="#0B1220" />
                 ) : (
                   <>
@@ -1441,12 +1442,18 @@ export default function PhoneStorageScreen({ onBack }) {
                   style={styles.openBtn}
                   onPress={() => onBackupSingle(preview)}
                   activeOpacity={0.85}
-                  disabled={previewActionBusy}
+                  disabled={!!previewBusyAction}
                 >
-                  <Ionicons name="cloud-upload-outline" size={16} color="#0B1220" />
-                  <Text style={styles.openBtnText}>
-                    {savedConn && isItemBackedUp(preview, savedConn, doneMap) ? 'Synced' : 'Backup'}
-                  </Text>
+                  {previewBusyAction === 'backup' ? (
+                    <ActivityIndicator size="small" color="#0B1220" />
+                  ) : (
+                    <>
+                      <Ionicons name="cloud-upload-outline" size={16} color="#0B1220" />
+                      <Text style={styles.openBtnText}>
+                        {savedConn && isItemBackedUp(preview, savedConn, doneMap) ? 'Synced' : 'Backup'}
+                      </Text>
+                    </>
+                  )}
                 </TouchableOpacity>
               ) : null}
 
@@ -1454,7 +1461,7 @@ export default function PhoneStorageScreen({ onBack }) {
                 style={styles.removeBtn}
                 onPress={() => askRemoveItem(preview)}
                 activeOpacity={0.85}
-                disabled={previewActionBusy}
+                disabled={!!previewBusyAction}
               >
                 <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
                 <Text style={styles.removeBtnText}>{preview?.source === 'pc' ? 'Delete' : 'Remove'}</Text>

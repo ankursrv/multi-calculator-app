@@ -129,6 +129,7 @@ function sendUpdateStatus(next) {
 async function startServer() {
   backupServer = createBackupServer({
     receiveDir: config.receiveDir,
+    metaDir: app.getPath('userData'),
     pairCode: config.pairCode,
     serverId: config.serverId,
     watermarkEnabled: config.watermarkEnabled,

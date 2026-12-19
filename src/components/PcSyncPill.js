@@ -110,8 +110,8 @@ export function PcDeviceIcon({ size = 20, tone = 'dark' }) {
 export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
   const [packet1] = useState(() => new Animated.Value(0));
   const [packet2] = useState(() => new Animated.Value(0));
-  const [spin] = useState(() => new Animated.Value(0));
   const [trackW, setTrackW] = useState(56);
+  const [slotW, setSlotW] = useState(48);
 
   const isOffline = state === 'offline';
   const isSyncing = state === 'syncing';
@@ -119,9 +119,9 @@ export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
   useEffect(() => {
     packet1.setValue(0);
     packet2.setValue(0);
-    if (isOffline) return undefined;
+    if (!isSyncing) return undefined;
 
-    const duration = isSyncing ? 850 : 1500;
+    const duration = 850;
     const half = Math.round(duration / 2);
 
     const makeFlow = (val) =>
@@ -129,7 +129,7 @@ export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
         Animated.timing(val, {
           toValue: 1,
           duration,
-          easing: isSyncing ? Easing.linear : Easing.inOut(Easing.ease),
+          easing: Easing.linear,
           useNativeDriver: true,
         })
       );
@@ -146,30 +146,15 @@ export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
       loop1.stop();
       loop2.stop();
     };
-  }, [isOffline, isSyncing, packet1, packet2]);
+  }, [isSyncing, packet1, packet2]);
 
-  useEffect(() => {
-    spin.setValue(0);
-    if (!isSyncing) return undefined;
-    const loop = Animated.loop(
-      Animated.timing(spin, {
-        toValue: 1,
-        duration: 1100,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [isSyncing, spin]);
-
-  const travel = Math.max(trackW, 44);
+  const travel = Math.max(slotW, 36);
   const packetStyle = (anim) => ({
     transform: [
       {
         translateX: anim.interpolate({
           inputRange: [0, 1],
-          outputRange: [0, travel],
+          outputRange: [-4, travel],
         }),
       },
     ],
@@ -177,11 +162,6 @@ export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
       inputRange: [0, 0.15, 0.85, 1],
       outputRange: [0, 1, 1, 0],
     }),
-  });
-
-  const spinDeg = spin.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
   });
 
   return (
@@ -227,19 +207,27 @@ export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
           <PhoneDeviceIcon size={19} />
         </ClaySurface>
 
-        {/* Center Flow Packets or Offline X */}
-        <View style={styles.centerSlot}>
+        {/* Center Steady Live Dot, Animated Syncing Dots, or Offline X */}
+        <View
+          style={styles.centerSlot}
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0 && Math.abs(w - slotW) > 4) setSlotW(w);
+          }}
+        >
           {isOffline ? (
             <View style={styles.offlineBadge}>
               <Svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="#080D1D" strokeWidth={3}>
                 <Path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </View>
-          ) : (
+          ) : isSyncing ? (
             <View style={styles.packetTrack} pointerEvents="none">
               <Animated.View style={[styles.packet, packetStyle(packet1)]} />
               <Animated.View style={[styles.packet, packetStyle(packet2)]} />
             </View>
+          ) : (
+            <View style={styles.liveDot} />
           )}
         </View>
 
@@ -247,18 +235,6 @@ export default function PcSyncPill({ state = 'offline', fullWidth = false }) {
         <ClaySurface small radius={17} style={styles.node}>
           <PcDeviceIcon size={19} />
         </ClaySurface>
-
-        {/* Syncing Spinner Badge */}
-        {isSyncing ? (
-          <Animated.View style={[styles.spinnerWrap, { transform: [{ rotate: spinDeg }] }]}>
-            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#34D399" strokeWidth={2.2}>
-              <Path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" strokeLinecap="round" strokeLinejoin="round" />
-              <Path d="M3 3v5h5" strokeLinecap="round" strokeLinejoin="round" />
-              <Path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" strokeLinecap="round" strokeLinejoin="round" />
-              <Path d="M16 16h5v5" strokeLinecap="round" strokeLinejoin="round" />
-            </Svg>
-          </Animated.View>
-        ) : null}
       </View>
     </ClayInset>
   );
@@ -340,14 +316,17 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.55,
     shadowRadius: 6,
   },
-  spinnerWrap: {
-    zIndex: 10,
-    marginLeft: 6,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(16, 185, 129, 0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  liveDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: '#10B981',
+    borderWidth: 2,
+    borderColor: '#0B1220',
+    elevation: 4,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.7,
+    shadowRadius: 5,
   },
 });

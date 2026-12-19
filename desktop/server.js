@@ -104,26 +104,61 @@ function splitNameExt(name) {
   return { stem: name.slice(0, idx), ext: name.slice(idx) };
 }
 
-function loadIndex(receiveDir) {
+function indexFileForRoot(metaDir, receiveDir) {
+  const base = metaDir ? path.resolve(metaDir) : path.join(os.tmpdir(), 'pc-cloud-backup-meta');
+  const key = crypto.createHash('sha256').update(path.resolve(receiveDir).toLowerCase()).digest('hex').slice(0, 16);
+  return path.join(base, 'indexes', `backup-index-${key}.json`);
+}
+
+function loadIndex(receiveDir, metaDir) {
+  const target = indexFileForRoot(metaDir, receiveDir);
   try {
-    const raw = fs.readFileSync(path.join(receiveDir, INDEX_NAME), 'utf8');
+    const raw = fs.readFileSync(target, 'utf8');
     const parsed = JSON.parse(raw);
     return {
       files: parsed && typeof parsed.files === 'object' && parsed.files ? parsed.files : {},
       recent: Array.isArray(parsed && parsed.recent) ? parsed.recent : [],
     };
   } catch {
-    return { files: {}, recent: [] };
+    // Migrate legacy backup-index.json out of the user's visible backup folder if present.
+    const legacy = path.join(receiveDir, INDEX_NAME);
+    try {
+      const raw = fs.readFileSync(legacy, 'utf8');
+      const parsed = JSON.parse(raw);
+      const data = {
+        files: parsed && typeof parsed.files === 'object' && parsed.files ? parsed.files : {},
+        recent: Array.isArray(parsed && parsed.recent) ? parsed.recent : [],
+      };
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, JSON.stringify(data, null, 2), 'utf8');
+      fs.rmSync(legacy, { force: true });
+      return data;
+    } catch {
+      return { files: {}, recent: [] };
+    }
   }
 }
 
-async function saveIndex(receiveDir, index) {
-  await fs.promises.mkdir(receiveDir, { recursive: true });
-  const target = path.join(receiveDir, INDEX_NAME);
+async function saveIndex(receiveDir, index, metaDir) {
+  const target = indexFileForRoot(metaDir, receiveDir);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
   const tmp = `${target}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   await fs.promises.writeFile(tmp, JSON.stringify(index, null, 2), 'utf8');
   await fs.promises.rm(target, { force: true });
   await fs.promises.rename(tmp, target);
+}
+
+async function moveFile(src, dest) {
+  try {
+    await fs.promises.rename(src, dest);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      await fs.promises.copyFile(src, dest);
+      await fs.promises.rm(src, { force: true });
+    } else {
+      throw err;
+    }
+  }
 }
 
 function json(res, status, body) {
@@ -217,6 +252,7 @@ async function getDiskStats(targetDir) {
 
 function createBackupServer({
   receiveDir,
+  metaDir,
   port = 47800,
   pairCode,
   serverId,
@@ -231,7 +267,7 @@ function createBackupServer({
   let root = path.resolve(receiveDir);
   let server = null;
   let actualPort = port;
-  let index = loadIndex(root);
+  let index = loadIndex(root, metaDir);
   let code = String(pairCode || crypto.randomInt(100000, 1000000));
   const id = String(serverId || crypto.randomUUID());
   let wmEnabled = !!watermarkEnabled;
@@ -598,7 +634,7 @@ function createBackupServer({
     const sourceKey = String(url.searchParams.get('key') || '').slice(0, 240);
 
     const activeRoot = root;
-    const tempDir = path.join(activeRoot, '.tmp');
+    const tempDir = metaDir ? path.join(path.resolve(metaDir), 'tmp') : path.join(os.tmpdir(), 'pc-cloud-backup-tmp');
     await fs.promises.mkdir(tempDir, { recursive: true });
     const tmp = path.join(tempDir, `.upload-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.tmp`);
     const out = fs.createWriteStream(tmp);
@@ -719,7 +755,7 @@ function createBackupServer({
 
         await fs.promises.mkdir(path.dirname(dest), { recursive: true });
         await fs.promises.rm(dest, { force: true });
-        await fs.promises.rename(tmp, dest);
+        await moveFile(tmp, dest);
 
         const savedAt = Date.now();
         const entry = {
@@ -740,7 +776,7 @@ function createBackupServer({
         activeIndex.files[relPath] = entry;
         activeIndex.recent = [entry, ...activeIndex.recent.filter((item) => item.path !== relPath)].slice(0, RECENT_LIMIT);
         rebuildIndexes();
-        await saveIndex(activeRoot, activeIndex);
+        await saveIndex(activeRoot, activeIndex, metaDir);
         await refreshDiskStats();
         return {
           skipped: false,
@@ -864,7 +900,7 @@ function createBackupServer({
         delete index.files[relPath];
         index.recent = index.recent.filter((item) => item.path !== relPath);
         rebuildIndexes();
-        await saveIndex(root, index);
+        await saveIndex(root, index, metaDir);
         await refreshDiskStats();
       });
       notify(true);
@@ -1003,7 +1039,8 @@ function createBackupServer({
 
   async function start() {
     await fs.promises.mkdir(root, { recursive: true });
-    index = loadIndex(root);
+    fs.promises.rmdir(path.join(root, '.tmp')).catch(() => {});
+    index = loadIndex(root, metaDir);
     rebuildIndexes();
     await refreshDiskStats();
     let lastError = null;
@@ -1032,8 +1069,9 @@ function createBackupServer({
     if (!nextDir) throw new Error('Folder is required.');
     const nextRoot = path.resolve(nextDir);
     await fs.promises.mkdir(nextRoot, { recursive: true });
+    fs.promises.rmdir(path.join(nextRoot, '.tmp')).catch(() => {});
     root = nextRoot;
-    index = loadIndex(root);
+    index = loadIndex(root, metaDir);
     rebuildIndexes();
     await refreshDiskStats();
     notify(true);
@@ -1092,7 +1130,7 @@ function createBackupServer({
     listFilesLocal,
     refreshDiskStats,
     getState: state,
-    get indexPath() { return path.join(root, INDEX_NAME); },
+    get indexPath() { return indexFileForRoot(metaDir, root); },
   };
 }
 

@@ -31,6 +31,7 @@ function request(url, options = {}) {
 
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cloud-backup-'));
+  const metaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cloud-backup-meta-'));
   const fakeRouterPlus = {
     mode: 'ok',
     calls: 0,
@@ -51,6 +52,7 @@ async function main() {
   };
   const server = createBackupServer({
     receiveDir: dir,
+    metaDir,
     port: 48950,
     pairCode: '123456',
     serverId: 'test-server-1',
@@ -228,6 +230,10 @@ async function main() {
     fs.readFileSync(path.join(nextDir, 'TestPhone', 'pdf', 'Picked', 'notes.txt'), 'utf8'),
     'second folder'
   );
+  assert.strictEqual(fs.existsSync(path.join(dir, 'backup-index.json')), false, 'backup-index.json must not appear in backup folder');
+  assert.strictEqual(fs.existsSync(path.join(dir, '.tmp')), false, '.tmp must not appear in backup folder');
+  assert.strictEqual(fs.existsSync(path.join(nextDir, 'backup-index.json')), false, 'backup-index.json must not appear in next backup folder');
+  assert.strictEqual(fs.existsSync(path.join(nextDir, '.tmp')), false, '.tmp must not appear in next backup folder');
 
   // Rate limiting after 5 wrong attempts
   for (let i = 0; i < 5; i += 1) {
@@ -286,6 +292,7 @@ async function main() {
   await server.stop();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(nextDir, { recursive: true, force: true });
+  fs.rmSync(metaDir, { recursive: true, force: true });
   console.log('server tests passed');
 }
 

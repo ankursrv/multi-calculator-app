@@ -14,7 +14,7 @@ export default function PcAutoBackupRunner() {
     let timer = null;
     let bgTimer = null;
 
-    bgTimer = setTimeout(async () => {
+    const ensureBgRegistration = async () => {
       try {
         const [prefs, conn] = await Promise.all([loadBackupPrefs(), loadConnection()]);
         const shouldEnable = !!(conn && prefs.autoBackupEnabled && prefs.backgroundSyncEnabled);
@@ -22,12 +22,15 @@ export default function PcAutoBackupRunner() {
       } catch {
         // Background registration is best effort.
       }
-    }, 4000);
+    };
+
+    bgTimer = setTimeout(ensureBgRegistration, 2000);
 
     const run = async () => {
       if (busyRef.current) return;
       busyRef.current = true;
       try {
+        await ensureBgRegistration();
         await runAutoBackup();
       } catch {
         // Auto backup is best effort. Manual backup shows errors.
@@ -41,6 +44,8 @@ export default function PcAutoBackupRunner() {
       if (state === 'active') {
         clearTimeout(timer);
         timer = setTimeout(run, 1500);
+      } else if (state === 'background' || state === 'inactive') {
+        ensureBgRegistration();
       }
     });
 
