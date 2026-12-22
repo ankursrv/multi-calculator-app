@@ -55,6 +55,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
   const [scannerOpen, setScannerOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const abortRef = useRef(null);
+  const backupAbortRef = useRef(null);
   const scanLockRef = useRef(false);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -68,8 +69,10 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
     const timer = setTimeout(async () => {
       if (!active) return;
       setError('');
-      setProgress(null);
-      setResult(null);
+      if (!backupAbortRef.current) {
+        setProgress(null);
+        setResult(null);
+      }
       setScannerOpen(false);
       setDeviceSavedHint(false);
       const [saved, done, loadedPrefs, loadedDeviceName] = await Promise.all([
@@ -140,11 +143,16 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
   };
 
   const handleClose = () => {
+    // Closing only hides the popup. A running backup keeps going in the
+    // background (its controller lives in backupAbortRef); pairing/scan
+    // attempts are still cancelled via abortRef.
     abortRef.current?.abort();
     abortRef.current = null;
-    setBusy(false);
     setScannerOpen(false);
-    resetTransient();
+    if (!backupAbortRef.current) {
+      setBusy(false);
+      resetTransient();
+    }
     onClose?.();
   };
 
@@ -230,8 +238,8 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
     }
     resetTransient();
     const controller = new AbortController();
-    abortRef.current?.abort();
-    abortRef.current = controller;
+    backupAbortRef.current?.abort();
+    backupAbortRef.current = controller;
     setBusy(true);
     setProgress({ current: 0, total: targetList.length, uploaded: 0, skipped: 0, failed: 0 });
     try {
@@ -273,8 +281,8 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
       if (controller.signal.aborted) return;
       setError(err?.message || 'Backup failed.');
     } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
+      if (backupAbortRef.current === controller) {
+        backupAbortRef.current = null;
         setBusy(false);
       }
     }

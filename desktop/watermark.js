@@ -1,7 +1,9 @@
 const fs = require('fs');
 const path = require('path');
-const sharp = require('sharp');
-const { PDFDocument, degrees } = require('pdf-lib');
+// NOTE: sharp/pdf-lib are loaded lazily inside watermarkImage/watermarkPdf.
+// Loading them at the top would crash the whole backup server on machines
+// where the native sharp binary is missing, even though watermarking is
+// off by default. Lazy loads fail gracefully via applyWatermark's catch.
 
 // Adds a "Cloud Backup" watermark (icon + text) to images and PDFs that the
 // phone sends to the PC. Other file types stay unchanged so they never break.
@@ -22,8 +24,21 @@ function fileExt(name) {
   return ext && ext !== String(name || '').toLowerCase() ? ext : '';
 }
 
+// Replace the original with the watermarked temp file. The original is
+// never deleted first: rename replaces it atomically, and on failure the
+// temp is cleaned up and the untouched original stays in place.
+async function replaceFileWithTemp(temp, filePath) {
+  try {
+    await fs.promises.rename(temp, filePath);
+  } catch (err) {
+    await fs.promises.rm(temp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
 async function watermarkImage(filePath) {
-  const meta = await sharp(filePath).metadata();
+  const sharp = require('sharp');
+  const meta = await sharp(filePath, { limitInputPixels: 40000000 }).metadata();
   if (!meta.width || !meta.height) return false;
   if (meta.width < 140 || meta.height < 140) return false;
   if ((meta.pages || 1) > 1) return false; // do not touch animated files
@@ -61,19 +76,19 @@ async function watermarkImage(filePath) {
     }))
     .filter((c) => c.left > -wmInfo.width && c.top > -wmInfo.height && c.left < w && c.top < h);
 
-  let pipeline = sharp(filePath).composite(composites).withMetadata();
+  let pipeline = sharp(filePath, { limitInputPixels: 40000000 }).composite(composites).withMetadata();
   if (ext === 'png') pipeline = pipeline.png();
   else if (ext === 'webp') pipeline = pipeline.webp({ quality: 92 });
   else pipeline = pipeline.jpeg({ quality: 92 });
 
   const temp = `${filePath}.wm`;
   await pipeline.toFile(temp);
-  await fs.promises.rm(filePath, { force: true });
-  await fs.promises.rename(temp, filePath);
+  await replaceFileWithTemp(temp, filePath);
   return true;
 }
 
 async function watermarkPdf(filePath) {
+  const { PDFDocument, degrees } = require('pdf-lib');
   const bytes = await fs.promises.readFile(filePath);
   let pdfDoc;
   try {
@@ -111,8 +126,7 @@ async function watermarkPdf(filePath) {
   const out = await pdfDoc.save();
   const temp = `${filePath}.wm`;
   await fs.promises.writeFile(temp, out);
-  await fs.promises.rm(filePath, { force: true });
-  await fs.promises.rename(temp, filePath);
+  await replaceFileWithTemp(temp, filePath);
   return true;
 }
 

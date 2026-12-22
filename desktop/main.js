@@ -4,6 +4,7 @@ const { execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { fileURLToPath } = require('url');
 const QRCode = require('qrcode');
 const { createBackupServer } = require('./server');
 
@@ -29,6 +30,14 @@ function generatePairCode() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
+function readConfigFile(target) {
+  try {
+    return JSON.parse(fs.readFileSync(target, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 function loadConfig() {
   const next = {
     receiveDir: defaultReceiveDir(),
@@ -38,10 +47,11 @@ function loadConfig() {
     autoStart: true,
     pairedDevices: [],
   };
-  try {
-    const raw = fs.readFileSync(configPath(), 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.receiveDir === 'string' && parsed.receiveDir.trim()) {
+  // Main config first, then the .bak copy refreshed on every save: a crash
+  // mid-write must not reset pair code/devices/folder to defaults.
+  const parsed = readConfigFile(configPath()) || readConfigFile(`${configPath()}.bak`);
+  if (parsed) {
+    if (typeof parsed.receiveDir === 'string' && parsed.receiveDir.trim()) {
       next.receiveDir = parsed.receiveDir.trim();
     }
     if (parsed && /^\d{6}$/.test(String(parsed.pairCode || ''))) {
@@ -56,11 +66,9 @@ function loadConfig() {
     if (parsed && typeof parsed.autoStart === 'boolean') {
       next.autoStart = parsed.autoStart;
     }
-    if (parsed && Array.isArray(parsed.pairedDevices)) {
+    if (Array.isArray(parsed.pairedDevices)) {
       next.pairedDevices = parsed.pairedDevices.filter((d) => d && d.id && d.token);
     }
-  } catch {
-    // first run or bad config
   }
   if (!next.pairCode) next.pairCode = generatePairCode();
   if (!next.serverId) next.serverId = crypto.randomUUID();
@@ -71,8 +79,10 @@ function loadConfig() {
 function saveConfig(next) {
   try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    const target = configPath();
+    const tmp = `${target}.${process.pid}.tmp`;
     fs.writeFileSync(
-      configPath(),
+      tmp,
       JSON.stringify(
         {
           receiveDir: next.receiveDir,
@@ -87,6 +97,14 @@ function saveConfig(next) {
       ),
       'utf8'
     );
+    // Atomic replace (never a truncated half-written config), then refresh
+    // the .bak fallback that loadConfig recovers from.
+    fs.renameSync(tmp, target);
+    try {
+      fs.copyFileSync(target, `${target}.bak`);
+    } catch {
+      // backup copy is best-effort; the main config is already saved
+    }
   } catch {
     // settings still work for this session
   }
@@ -254,13 +272,13 @@ function resolveInsideReceiveDir(relPath) {
   const root = path.resolve(config.receiveDir);
   const target = path.resolve(root, ...parts);
   const rel = path.relative(root, target);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return null;
   try {
     if (fs.existsSync(target)) {
       const realRoot = fs.realpathSync(root);
       const realTarget = fs.realpathSync(target);
       const realRel = path.relative(realRoot, realTarget);
-      if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) return null;
+      if (!realRel || realRel === '..' || realRel.startsWith('..' + path.sep) || path.isAbsolute(realRel)) return null;
     }
   } catch {
     return null;
@@ -288,7 +306,11 @@ function createWindow() {
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!String(url || '').startsWith('file://')) {
+    try {
+      const dest = fileURLToPath(new URL(url));
+      const allowed = path.resolve(path.join(__dirname, 'index.html'));
+      if (path.resolve(dest) !== allowed) event.preventDefault();
+    } catch {
       event.preventDefault();
     }
   });
@@ -325,10 +347,11 @@ if (!gotLock) {
       return enrichState(backupServer.getState());
     });
 
-    ipcMain.handle('get-qr', async () => {
+    ipcMain.handle('get-qr', async (_event, addressIndex) => {
       if (!backupServer) return { ok: false };
       const st = backupServer.getState();
-      const primaryUrl = st.addresses?.[0]?.url || st.hostUrl || '';
+      const idx = Number.isInteger(Number(addressIndex)) && Number(addressIndex) >= 0 ? Number(addressIndex) : 0;
+      const primaryUrl = st.addresses?.[idx]?.url || st.addresses?.[0]?.url || st.hostUrl || '';
       if (!primaryUrl) return { ok: false, error: 'No Wi-Fi address found.' };
       const payload = JSON.stringify({
         app: st.app,
@@ -422,6 +445,17 @@ if (!gotLock) {
     ipcMain.handle('open-file', async (_event, relPath) => {
       const target = resolveInsideReceiveDir(relPath);
       if (!target || !fs.existsSync(target)) return { ok: false, error: 'File not found.' };
+      // Never launch executables/scripts from the backup UI: a phone can
+      // upload any file type, and one click must not run it. The user can
+      // still open it from Explorer via the Folder button instead.
+      const EXECUTABLE_EXTS = new Set([
+        '.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.msi', '.dll', '.lnk',
+        '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.ps1', '.reg', '.jar',
+        '.app', '.sh', '.run',
+      ]);
+      if (EXECUTABLE_EXTS.has(path.extname(target).toLowerCase())) {
+        return { ok: false, error: 'Executable files are blocked here for safety. Use Folder to open it in Explorer.' };
+      }
       const err = await shell.openPath(target);
       return { ok: !err, error: err || '' };
     });
@@ -451,7 +485,7 @@ if (!gotLock) {
       if (!Number.isInteger(port) || port < 1024 || port > 65535) {
         return { ok: false, error: 'Invalid backup server port.' };
       }
-      const cmd = `netsh advfirewall firewall delete rule name="PC Cloud Backup" >nul 2>&1 & netsh advfirewall firewall add rule name="PC Cloud Backup" dir=in action=allow protocol=TCP localport=${port}`;
+      const cmd = `netsh advfirewall firewall delete rule name="PC Cloud Backup" >nul 2>&1 & netsh advfirewall firewall add rule name="PC Cloud Backup" dir=in action=allow protocol=TCP localport=${port} remoteip=localsubnet`;
       return new Promise((resolve) => {
         execFile(
           'powershell.exe',
@@ -496,12 +530,22 @@ if (!gotLock) {
     // The tray icon keeps the app and backup server alive until Quit.
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     isQuitting = true;
     if (updateTimer) {
       clearInterval(updateTimer);
       updateTimer = null;
     }
-    if (backupServer) backupServer.stop().catch(() => {});
+    if (backupServer) {
+      // Wait for the server to stop cleanly so an in-flight index save or
+      // upload is not cut off mid-write when the user quits.
+      event.preventDefault();
+      const stopping = backupServer;
+      backupServer = null;
+      stopping
+        .stop()
+        .catch(() => {})
+        .finally(() => app.quit());
+    }
   });
 }

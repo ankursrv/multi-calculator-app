@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktop', {
   getState: () => ipcRenderer.invoke('get-state'),
-  getQr: () => ipcRenderer.invoke('get-qr'),
+  getQr: (addressIndex) => ipcRenderer.invoke('get-qr', addressIndex),
   onState: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('state', listener);

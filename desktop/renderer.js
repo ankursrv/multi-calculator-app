@@ -60,7 +60,7 @@ let driveDevice = '';
 let addressIndex = 0;
 let toastTimer = null;
 let lastQrKey = '';
-let lastDriveFileCount = -1;
+let lastDriveSig = '';
 
 function formatSize(bytes) {
   const n = Number(bytes) || 0;
@@ -94,11 +94,22 @@ function showToast(text) {
 }
 
 async function refreshQr(state) {
-  const primary = (state?.addresses || [])[0]?.url || state?.hostUrl || '';
+  const addrs = state?.addresses || [];
+  const primary = addrs[addressIndex]?.url || addrs[0]?.url || state?.hostUrl || '';
   const key = `${primary}|${state?.pairCode || ''}`;
   if (key === lastQrKey) return;
+  let res;
+  try {
+    res = await window.desktop.getQr(addressIndex);
+  } catch {
+    // Do not poison lastQrKey on failure: the next render retries the QR.
+    lastQrKey = '';
+    qrImage.classList.add('hidden');
+    qrPlaceholder.classList.remove('hidden');
+    qrPlaceholder.textContent = 'Connect to Wi-Fi for QR';
+    return;
+  }
   lastQrKey = key;
-  const res = await window.desktop.getQr();
   if (res && res.ok && res.dataUrl) {
     qrImage.src = res.dataUrl;
     qrImage.classList.remove('hidden');
@@ -162,8 +173,12 @@ function renderDevices(devices) {
     btn.textContent = 'Revoke';
     btn.addEventListener('click', async () => {
       const res = await window.desktop.revokeDevice(dev.id);
-      if (res?.state) render(res.state);
-      showToast('Device disconnected');
+      if (res && res.ok) {
+        if (res.state) render(res.state);
+        showToast('Device disconnected');
+      } else {
+        showToast(res?.error || 'Could not disconnect device');
+      }
     });
     item.appendChild(wrap);
     item.appendChild(btn);
@@ -234,7 +249,10 @@ function renderRecent(recent) {
     const openBtn = document.createElement('button');
     openBtn.className = 'btn small';
     openBtn.textContent = 'Open';
-    openBtn.addEventListener('click', () => window.desktop.openFile(file.path));
+    openBtn.addEventListener('click', async () => {
+      const res = await window.desktop.openFile(file.path);
+      if (res && !res.ok) showToast(res.error || 'Could not open file');
+    });
     right.appendChild(size);
     right.appendChild(openBtn);
     item.appendChild(wrap);
@@ -346,11 +364,17 @@ async function refreshDrive() {
     const openBtn = document.createElement('button');
     openBtn.className = 'btn small';
     openBtn.textContent = 'Open';
-    openBtn.addEventListener('click', () => window.desktop.openFile(file.path));
+    openBtn.addEventListener('click', async () => {
+      const res = await window.desktop.openFile(file.path);
+      if (res && !res.ok) showToast(res.error || 'Could not open file');
+    });
     const showBtn = document.createElement('button');
     showBtn.className = 'btn small';
     showBtn.textContent = 'Folder';
-    showBtn.addEventListener('click', () => window.desktop.showInFolder(file.path));
+    showBtn.addEventListener('click', async () => {
+      const res = await window.desktop.showInFolder(file.path);
+      if (res && !res.ok) showToast(res.error || 'Could not open folder');
+    });
     right.appendChild(size);
     right.appendChild(openBtn);
     right.appendChild(showBtn);
@@ -409,9 +433,11 @@ function render(state) {
   totalSize.textContent = formatSize(stats.bytes || 0);
   lastBackup.textContent = stats.lastBackup ? formatDate(stats.lastBackup) : 'Never';
 
-  const countNow = Number(stats.files) || 0;
-  if (countNow !== lastDriveFileCount) {
-    lastDriveFileCount = countNow;
+  // Refresh the Drive tab when the library actually changes — including
+  // same-count replacements (bytes/lastBackup move even when count does not).
+  const driveSig = `${Number(stats.files) || 0}|${Number(stats.bytes) || 0}|${Number(stats.lastBackup) || 0}`;
+  if (driveSig !== lastDriveSig) {
+    lastDriveSig = driveSig;
     const drivePanel = document.getElementById('tab-drive');
     if (drivePanel && drivePanel.classList.contains('active')) {
       refreshDrive();
@@ -468,6 +494,7 @@ switchAddressBtn.addEventListener('click', () => {
   if (addrs.length <= 1) return;
   addressIndex = (addressIndex + 1) % addrs.length;
   renderAddresses(addrs);
+  refreshQr(currentState);
 });
 
 copyAddressBtn.addEventListener('click', () => {
@@ -488,20 +515,34 @@ copyCodeBtn.addEventListener('click', () => {
 
 document.getElementById('regenCodeBtn').addEventListener('click', async () => {
   const res = await window.desktop.regenerateCode();
-  if (res?.state) render(res.state);
-  showToast('New pair code generated');
+  if (res && res.ok) {
+    if (res.state) render(res.state);
+    showToast('New pair code generated');
+  } else {
+    showToast(res?.error || 'Could not generate a new pair code');
+  }
 });
 
 autoStartToggle.addEventListener('change', async () => {
   const res = await window.desktop.setAutoStart(autoStartToggle.checked);
-  if (res?.state) render(res.state);
-  showToast(autoStartToggle.checked ? 'Windows auto-start enabled' : 'Windows auto-start disabled');
+  if (res && res.ok) {
+    if (res.state) render(res.state);
+    showToast(autoStartToggle.checked ? 'Windows auto-start enabled' : 'Windows auto-start disabled');
+  } else {
+    if (res?.state) render(res.state);
+    showToast(res?.error || 'Could not change auto-start setting');
+  }
 });
 
 watermarkToggle.addEventListener('change', async () => {
   const res = await window.desktop.setWatermark(watermarkToggle.checked);
-  if (res?.state) render(res.state);
-  showToast(watermarkToggle.checked ? 'PC watermark enabled' : 'PC watermark disabled (originals untouched)');
+  if (res && res.ok) {
+    if (res.state) render(res.state);
+    showToast(watermarkToggle.checked ? 'PC watermark enabled' : 'PC watermark disabled (originals untouched)');
+  } else {
+    if (res?.state) render(res.state);
+    showToast(res?.error || 'Could not change watermark setting');
+  }
 });
 
 document.getElementById('firewallBtn').addEventListener('click', async () => {

@@ -3,7 +3,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { createBackupServer } = require('../server');
+const { createBackupServer, sanitizeFileName, sanitizeSegment } = require('../server');
+
+// Filename sanitizing: long names keep their extension, Windows reserved
+// names (CON/NUL/...) can actually be created on disk.
+assert.strictEqual(sanitizeFileName('photo.jpg'), 'photo.jpg');
+assert.strictEqual(sanitizeFileName('CON.txt'), '_CON.txt');
+assert.strictEqual(sanitizeFileName('nul'), '_nul');
+assert.strictEqual(sanitizeSegment('AUX', 'x'), '_AUX');
+const cleanedLong = sanitizeFileName(`${'a'.repeat(99)}.pdf`);
+assert.ok(cleanedLong.length <= 90 && cleanedLong.endsWith('.pdf'), `long name must keep extension within 90 chars, got ${cleanedLong.length}`);
 const routerPlus = require('../routerplus');
 
 function request(url, options = {}) {
@@ -20,7 +29,7 @@ function request(url, options = {}) {
         } catch {
           json = null;
         }
-        resolve({ status: res.statusCode, body, buffer: buf, json });
+        resolve({ status: res.statusCode, body, buffer: buf, json, headers: res.headers });
       });
     });
     req.on('error', reject);
@@ -58,6 +67,8 @@ async function main() {
     serverId: 'test-server-1',
     version: '0.2.0',
     routerPlus: fakeRouterPlus,
+    aiCacheTtlMs: 60000,
+    aiMinIntervalMs: 0,
   });
   const state = await server.start();
   const base = `http://127.0.0.1:${state.port}`;
@@ -68,8 +79,17 @@ async function main() {
   const deniedState = await request(`${base}/api/state`);
   assert.strictEqual(deniedState.status, 401, 'state must require auth');
 
-  const publicState = await request(`${base}/api/state`, { headers: { 'x-pair-code': '123456' } });
-  assert.strictEqual(publicState.status, 200, 'authed state must return 200');
+  // Pair code alone must NOT authenticate non-pair endpoints anymore.
+  const codeOnlyState = await request(`${base}/api/state`, { headers: { 'x-pair-code': '123456' } });
+  assert.strictEqual(codeOnlyState.status, 401, 'pair code alone must not auth /api/state');
+  const pairForState = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-1', deviceName: 'Pixel Phone' }),
+  });
+  assert.strictEqual(pairForState.status, 200, 'pair with code must still work');
+  const publicState = await request(`${base}/api/state`, { headers: { 'x-device-token': pairForState.json.token } });
+  assert.strictEqual(publicState.status, 200, 'token-authed state must return 200');
   assert.strictEqual(publicState.json.pairCode, undefined, 'http /api/state must never leak pairCode');
   assert.strictEqual(publicState.json.serverId, 'test-server-1');
 
@@ -100,6 +120,13 @@ async function main() {
   assert.strictEqual(aiRes.json.model, 'gpt-4o-mini');
   assert.strictEqual(fakeRouterPlus.calls, 1);
   fakeRouterPlus.mode = 'quota';
+  // Change the library stats (different device, so later per-device counts
+  // are unaffected) so a cached summary cannot mask the quota error path.
+  const buster = await request(
+    `${base}/api/upload?name=${encodeURIComponent('ai-buster.txt')}&category=pdf&sub=Picked&device=AiPhone&modified=333000&key=k-buster`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('cache buster') }
+  );
+  assert.strictEqual(buster.status, 200, 'cache buster upload must succeed');
   const aiQuota = await request(`${base}/api/ai/summary`, {
     method: 'POST',
     headers: { 'x-device-token': token },
@@ -108,6 +135,20 @@ async function main() {
   assert.strictEqual(aiQuota.json.code, 'insufficient_quota');
   assert.ok(aiQuota.json.billingUrl.includes('/console/billing'));
   fakeRouterPlus.mode = 'ok';
+  // Cache: an unchanged library must be served without another paid call.
+  const aiAgain1 = await request(`${base}/api/ai/summary`, {
+    method: 'POST',
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(aiAgain1.status, 200, 'ai summary after quota recovery must return 200');
+  const callsAfterFresh = fakeRouterPlus.calls;
+  const aiAgain2 = await request(`${base}/api/ai/summary`, {
+    method: 'POST',
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(aiAgain2.status, 200);
+  assert.strictEqual(aiAgain2.json.summary, aiAgain1.json.summary, 'cached summary text must match');
+  assert.strictEqual(fakeRouterPlus.calls, callsAfterFresh, 'unchanged library must not trigger another paid AI call');
   // Upload file using device token
   const content = Buffer.from('hello backup');
   const uploadUrl = `${base}/api/upload?name=${encodeURIComponent('notes.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=123456&key=k1`;
@@ -137,6 +178,27 @@ async function main() {
   assert.strictEqual(checkRes.status, 200);
   assert.strictEqual(checkRes.json.existing.k1, true, 'k1 already exists');
   assert.strictEqual(checkRes.json.existing.k2, false, 'k2 does not exist');
+
+  // False-positive guard: same name+size is not enough without real evidence.
+  // Missing modified must not count as existing (a changed file would be
+  // silently skipped forever), and a different source item at the same path
+  // must not count either. The exact same item (k1) must still dedupe.
+  const checkGuardRes = await request(`${base}/api/check`, {
+    method: 'POST',
+    headers: { 'x-device-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      device: 'TestPhone',
+      items: [
+        { key: 'k-no-mod', name: 'notes.txt', category: 'pdf', sub: 'Picked', size: content.length, modified: 0 },
+        { key: 'k-diff-source', name: 'notes.txt', category: 'pdf', sub: 'Picked', size: content.length, modified: 123456 },
+        { key: 'k1', name: 'notes.txt', category: 'pdf', sub: 'Picked', size: content.length, modified: 123456 },
+      ],
+    }),
+  });
+  assert.strictEqual(checkGuardRes.status, 200);
+  assert.strictEqual(checkGuardRes.json.existing['k-no-mod'], false, 'missing modified must not count as existing');
+  assert.strictEqual(checkGuardRes.json.existing['k-diff-source'], false, 'different source item at same path must not count as existing');
+  assert.strictEqual(checkGuardRes.json.existing.k1, true, 'exact same item must still dedupe');
 
   // Same content is skipped
   const second = await request(uploadUrl, {
@@ -211,6 +273,366 @@ async function main() {
   assert.strictEqual(delRes.status, 200);
   assert.strictEqual(fs.existsSync(path.join(dir, 'TestPhone', 'pdf', 'Picked', 'notes (2).txt')), false);
 
+  // Token harvest blocked: a paired device must not be able to pair as another
+  // device and receive that device's token (which would survive revocation).
+  const pair2Res = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-2', deviceName: 'Second Phone' }),
+  });
+  assert.strictEqual(pair2Res.status, 200, 'second device pair must succeed');
+  const token2 = pair2Res.json.token;
+  assert.ok(token2 && token2 !== token, 'second device gets its own token');
+
+  const harvestRes = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-device-token': token2, 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-1', deviceName: 'Pixel Phone' }),
+  });
+  assert.strictEqual(harvestRes.status, 403, 'token-only pair for a different deviceId must be blocked');
+  assert.notStrictEqual(harvestRes.json && harvestRes.json.token, token, 'harvest must not leak victim token');
+
+  const ownRePairRes = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-device-token': token2, 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-2', deviceName: 'Second Phone' }),
+  });
+  assert.strictEqual(ownRePairRes.status, 200, 'token-only re-pair for own deviceId must still work');
+  assert.strictEqual(ownRePairRes.json.token, token2, 'own re-pair returns the same token');
+
+  // Delete safety: folders cannot be deleted via the phone API
+  const delDirRes = await request(`${base}/api/delete`, {
+    method: 'POST',
+    headers: { 'x-device-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'TestPhone/pdf/Picked' }),
+  });
+  assert.strictEqual(delDirRes.status, 400, 'deleting a folder via /api/delete must be rejected');
+  assert.strictEqual(fs.existsSync(savedPath), true, 'folder contents must survive a rejected folder delete');
+
+  // Download safety: unindexed files (and trash contents) are not downloadable
+  fs.writeFileSync(path.join(dir, 'not-indexed.txt'), 'SECRET');
+  const secretRes = await request(`${base}/api/download?path=${encodeURIComponent('not-indexed.txt')}`, {
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(secretRes.status, 404, 'unindexed file inside receiveDir must not be downloadable');
+
+  // Backslash delete must clean the index entry (no ghost in list/stats)
+  const bsUpload = await request(
+    `${base}/api/upload?name=${encodeURIComponent('backslash.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=222000&key=k-backslash`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('backslash delete content') }
+  );
+  assert.strictEqual(bsUpload.status, 200);
+  assert.strictEqual(bsUpload.json.skipped, false, 'fresh backslash.txt must be saved');
+  const bsDel = await request(`${base}/api/delete`, {
+    method: 'POST',
+    headers: { 'x-device-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'TestPhone\\pdf\\Picked\\backslash.txt' }),
+  });
+  assert.strictEqual(bsDel.status, 200, 'backslash delete must succeed');
+  assert.strictEqual(fs.existsSync(path.join(dir, 'TestPhone', 'pdf', 'Picked', 'backslash.txt')), false, 'file moved to trash');
+  assert.strictEqual(
+    server.listFilesLocal({}).files.some((f) => String(f.path).includes('backslash')),
+    false,
+    'backslash delete must not leave a ghost index entry'
+  );
+
+  // Trash contents stay on the PC only: not downloadable via the phone API
+  const trashName = fs.readdirSync(path.join(dir, '.Trash')).find((n) => n.endsWith('backslash.txt'));
+  assert.ok(trashName, 'deleted file must be present in .Trash on the PC');
+  const trashDl = await request(`${base}/api/download?path=${encodeURIComponent(`.Trash/${trashName}`)}`, {
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(trashDl.status, 404, 'trash file must not be downloadable via the phone API');
+
+  // Range/HEAD: partial content for seekable streaming downloads.
+  const notesPath = encodeURIComponent('TestPhone/pdf/Picked/notes.txt');
+  const rangeRes = await request(`${base}/api/download?path=${notesPath}`, {
+    headers: { 'x-device-token': token, Range: 'bytes=2-5' },
+  });
+  assert.strictEqual(rangeRes.status, 206, 'valid range must return 206');
+  assert.strictEqual(rangeRes.body, 'llo ', 'range must return only the requested slice');
+  assert.strictEqual(rangeRes.headers['content-range'], 'bytes 2-5/12');
+  assert.strictEqual(rangeRes.headers['accept-ranges'], 'bytes');
+  const suffixRes = await request(`${base}/api/download?path=${notesPath}`, {
+    headers: { 'x-device-token': token, Range: 'bytes=-4' },
+  });
+  assert.strictEqual(suffixRes.status, 206);
+  assert.strictEqual(suffixRes.body, 'ckup', 'suffix range must return the file tail');
+  const beyondRes = await request(`${base}/api/download?path=${notesPath}`, {
+    headers: { 'x-device-token': token, Range: 'bytes=100-200' },
+  });
+  assert.strictEqual(beyondRes.status, 416, 'range beyond EOF must return 416');
+  assert.strictEqual(beyondRes.headers['content-range'], 'bytes */12');
+  const headRes = await request(`${base}/api/download?path=${notesPath}`, {
+    method: 'HEAD',
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(headRes.status, 200, 'HEAD must return 200');
+  assert.strictEqual(headRes.headers['content-length'], '12', 'HEAD must report full length');
+  assert.strictEqual(headRes.body, '', 'HEAD must have no body');
+
+  // Index recovery: corrupt main index -> .bak fallback; corrupt both -> disk rebuild
+  const srvBak = createBackupServer({
+    receiveDir: dir,
+    metaDir,
+    port: 48960,
+    pairCode: '123456',
+    serverId: 'test-server-1',
+    version: '0.2.0',
+  });
+  fs.writeFileSync(server.indexPath, '{broken json');
+  await srvBak.start();
+  assert.ok(
+    srvBak.listFilesLocal({}).files.some((f) => f.path === 'TestPhone/pdf/Picked/notes.txt'),
+    'bak fallback must recover indexed files when main index is corrupt'
+  );
+  await srvBak.stop();
+
+  const srvRebuild = createBackupServer({
+    receiveDir: dir,
+    metaDir,
+    port: 48970,
+    pairCode: '123456',
+    serverId: 'test-server-1',
+    version: '0.2.0',
+  });
+  fs.writeFileSync(server.indexPath, '{broken again');
+  fs.writeFileSync(`${server.indexPath}.bak`, '{broken bak');
+  await srvRebuild.start();
+  assert.ok(
+    srvRebuild.listFilesLocal({}).files.some((f) => f.path === 'TestPhone/pdf/Picked/notes.txt'),
+    'disk rebuild must recover files when both index copies are corrupt'
+  );
+  assert.strictEqual(
+    srvRebuild.listFilesLocal({}).files.some((f) => String(f.path).startsWith('.Trash')),
+    false,
+    'trashed files must not be resurrected by disk rebuild'
+  );
+  await srvRebuild.stop();
+
+  // Watermark dedupe loop: toggling the watermark may create at most one
+  // extra versioned copy. A third upload of the same bytes must be skipped,
+  // and a surviving copy must still dedupe if the first copy was removed.
+  const wmDir = path.join(dir, 'TestPhone', 'photo', 'Picked');
+  const wmUpload = (name, key) =>
+    request(`${base}/api/upload?name=${encodeURIComponent(name)}&category=photo&sub=Picked&device=TestPhone&modified=555000&key=${key}`, {
+      method: 'POST',
+      headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' },
+      body: Buffer.from('same-image-bytes'),
+    });
+  const wm1 = await wmUpload('wm-photo.jpg', 'wm-1');
+  assert.strictEqual(wm1.json.skipped, false, 'first plain copy must be saved');
+  server.setWatermarkEnabled(true);
+  const wm2 = await wmUpload('wm-photo-copy.jpg', 'wm-2');
+  assert.strictEqual(wm2.json.skipped, false, 'first watermarked copy may be created');
+  const wm3 = await wmUpload('wm-photo-third.jpg', 'wm-3');
+  assert.strictEqual(wm3.status, 200);
+  assert.strictEqual(wm3.json.skipped, true, 'third upload of same bytes must be deduped (no copy loop)');
+  assert.strictEqual(fs.existsSync(path.join(wmDir, 'wm-photo-third.jpg')), false, 'no third copy on disk');
+  assert.strictEqual(fs.readdirSync(wmDir).filter((n) => n.startsWith('wm-photo')).length, 2, 'at most plain + watermarked copies');
+  assert.deepStrictEqual(
+    server.listFilesLocal({ q: 'wm-photo' }).files.map((f) => Number(f.watermarkVersion) || 0).sort(),
+    [0, 1],
+    'exactly one plain and one watermarked index entry'
+  );
+  // First (plain) copy removed from disk; the surviving watermarked copy
+  // must still dedupe when the same bytes arrive with watermark off.
+  fs.rmSync(path.join(wmDir, 'wm-photo.jpg'));
+  server.setWatermarkEnabled(false);
+  const wm4 = await wmUpload('wm-photo-fourth.jpg', 'wm-4');
+  assert.strictEqual(wm4.json.skipped, true, 'surviving copy must dedupe even after first copy was removed');
+  assert.strictEqual(fs.existsSync(path.join(wmDir, 'wm-photo-fourth.jpg')), false, 'no new copy after surviving-copy dedupe');
+
+  // Overwrite protection: an untracked file placed by hand in the backup
+  // folder must never be silently overwritten by an upload (saved as (2)).
+  const pickedDir = path.join(dir, 'TestPhone', 'pdf', 'Picked');
+  fs.writeFileSync(path.join(pickedDir, 'manual.txt'), 'user manual file');
+  const manualUpload = await request(
+    `${base}/api/upload?name=${encodeURIComponent('manual.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=777000&key=k-manual`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('phone version different') }
+  );
+  assert.strictEqual(manualUpload.status, 200);
+  assert.strictEqual(manualUpload.json.path, 'TestPhone/pdf/Picked/manual (2).txt', 'untracked destination must get (2) name');
+  assert.strictEqual(fs.readFileSync(path.join(pickedDir, 'manual.txt'), 'utf8'), 'user manual file', 'hand-placed file must survive');
+  assert.strictEqual(fs.readFileSync(path.join(pickedDir, 'manual (2).txt'), 'utf8'), 'phone version different', 'upload saved alongside');
+
+  // Same-source update still replaces in place (no (2) proliferation).
+  const upd1 = await request(
+    `${base}/api/upload?name=${encodeURIComponent('update.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=888000&key=k-upd`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('version-one') }
+  );
+  assert.strictEqual(upd1.json.path, 'TestPhone/pdf/Picked/update.txt');
+  const upd2 = await request(
+    `${base}/api/upload?name=${encodeURIComponent('update.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=888500&key=k-upd`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('version-two-longer') }
+  );
+  assert.strictEqual(upd2.json.path, 'TestPhone/pdf/Picked/update.txt', 'same-source update must stay in place');
+  assert.strictEqual(fs.readFileSync(path.join(pickedDir, 'update.txt'), 'utf8'), 'version-two-longer');
+  assert.strictEqual(fs.existsSync(path.join(pickedDir, 'update (2).txt')), false, 'no (2) copy for same-source update');
+
+  // No-key uploads of different content must not overwrite each other.
+  const nk1 = await request(
+    `${base}/api/upload?name=${encodeURIComponent('nokey.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=999000`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('first-content') }
+  );
+  assert.strictEqual(nk1.json.path, 'TestPhone/pdf/Picked/nokey.txt');
+  const nk2 = await request(
+    `${base}/api/upload?name=${encodeURIComponent('nokey.txt')}&category=pdf&sub=Picked&device=TestPhone&modified=999500`,
+    { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body: Buffer.from('second-content-different') }
+  );
+  assert.strictEqual(nk2.json.path, 'TestPhone/pdf/Picked/nokey (2).txt', 'no-key different content must get (2) name');
+  assert.strictEqual(fs.readFileSync(path.join(pickedDir, 'nokey.txt'), 'utf8'), 'first-content', 'first no-key file must survive');
+
+  // Upload size limit: oversized uploads are rejected with 413 and leave
+  // neither a saved file nor a temp file behind; normal small uploads pass.
+  const limitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cloud-backup-limit-'));
+  const srvLimit = createBackupServer({
+    receiveDir: limitDir,
+    metaDir,
+    host: '127.0.0.1',
+    port: 48980,
+    pairCode: '123456',
+    serverId: 'test-limit-1',
+    version: '0.2.0',
+    maxUploadBytes: 1024,
+  });
+  const limitState = await srvLimit.start();
+  const limitBase = `http://127.0.0.1:${limitState.port}`;
+  const limitPair = await request(`${limitBase}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-limit', deviceName: 'Limit Phone' }),
+  });
+  assert.strictEqual(limitPair.status, 200, 'limit server pair must succeed');
+  const bigUpload = await request(
+    `${limitBase}/api/upload?name=${encodeURIComponent('big.bin')}&category=other&sub=Phone&device=TestPhone&modified=111000&key=k-big`,
+    { method: 'POST', headers: { 'x-device-token': limitPair.json.token, 'content-type': 'application/octet-stream' }, body: Buffer.alloc(4096, 'x') }
+  );
+  assert.strictEqual(bigUpload.status, 413, 'upload over the configured limit must be rejected with 413');
+  assert.strictEqual(fs.existsSync(path.join(limitDir, 'TestPhone', 'other', 'Phone', 'big.bin')), false, 'oversized file must not be saved');
+  assert.strictEqual(
+    fs.readdirSync(path.join(metaDir, 'tmp')).filter((n) => n.startsWith('.upload-')).length,
+    0,
+    'rejected upload must not leave temp files behind'
+  );
+  const smallUpload = await request(
+    `${limitBase}/api/upload?name=${encodeURIComponent('small.txt')}&category=other&sub=Phone&device=TestPhone&modified=112000&key=k-small`,
+    { method: 'POST', headers: { 'x-device-token': limitPair.json.token, 'content-type': 'application/octet-stream' }, body: Buffer.from('small-ok') }
+  );
+  assert.strictEqual(smallUpload.status, 200, 'upload under the limit must still succeed');
+  assert.strictEqual(fs.readFileSync(path.join(limitDir, 'TestPhone', 'other', 'Phone', 'small.txt'), 'utf8'), 'small-ok');
+  await srvLimit.stop();
+  fs.rmSync(limitDir, { recursive: true, force: true });
+
+  // Pair-code regeneration revokes previously issued device tokens.
+  server.setPairCode('654321');
+  const afterRegen = await request(`${base}/api/info`, { headers: { 'x-device-token': token } });
+  assert.strictEqual(afterRegen.status, 401, 'old token must stop working after pair code regeneration');
+  const regenPair = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '654321', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-1', deviceName: 'Pixel Phone' }),
+  });
+  assert.strictEqual(regenPair.status, 200, 'pairing with the new code must work');
+  const infoNew = await request(`${base}/api/info`, { headers: { 'x-device-token': regenPair.json.token } });
+  assert.strictEqual(infoNew.status, 200, 'fresh token from new code must work');
+  server.setPairCode('123456');
+
+  // Device binding: uploads/checks carrying a deviceId must match the token's
+  // device, and the folder is derived from the token record (client-supplied
+  // device name is not trusted when deviceId is present).
+  const pairA = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-a', deviceName: 'Phone A' }),
+  });
+  assert.strictEqual(pairA.status, 200, 'device A pair must succeed');
+  const pairB = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-b', deviceName: 'Phone B' }),
+  });
+  assert.strictEqual(pairB.status, 200, 'device B pair must succeed');
+  const tokenA = pairA.json.token;
+
+  const crossUpload = await request(
+    `${base}/api/upload?name=${encodeURIComponent('bound.txt')}&category=other&sub=Phone&device=${encodeURIComponent('Phone B')}&deviceId=dev-b&modified=700000&key=k-bound`,
+    { method: 'POST', headers: { 'x-device-token': tokenA, 'content-type': 'application/octet-stream' }, body: Buffer.from('bound-content-55') }
+  );
+  assert.strictEqual(crossUpload.status, 403, 'upload with another device\'s deviceId must be rejected');
+
+  const boundUpload = await request(
+    `${base}/api/upload?name=${encodeURIComponent('bound.txt')}&category=other&sub=Phone&device=${encodeURIComponent('Phone B')}&deviceId=dev-a&modified=700000&key=k-bound`,
+    { method: 'POST', headers: { 'x-device-token': tokenA, 'content-type': 'application/octet-stream' }, body: Buffer.from('bound-content-55') }
+  );
+  assert.strictEqual(boundUpload.status, 200, 'upload with own deviceId must succeed');
+  assert.strictEqual(boundUpload.json.path, 'Phone A/other/Phone/bound.txt', 'folder must come from token record, not client-supplied name');
+
+  const crossCheck = await request(`${base}/api/check`, {
+    method: 'POST',
+    headers: { 'x-device-token': tokenA, 'content-type': 'application/json' },
+    body: JSON.stringify({ device: 'Phone B', deviceId: 'dev-b', items: [] }),
+  });
+  assert.strictEqual(crossCheck.status, 403, 'check with another device\'s deviceId must be rejected');
+
+  const boundCheck = await request(`${base}/api/check`, {
+    method: 'POST',
+    headers: { 'x-device-token': tokenA, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      device: 'Phone B',
+      deviceId: 'dev-a',
+      items: [{ key: 'k-bound', name: 'bound.txt', category: 'other', sub: 'Phone', size: Buffer.byteLength('bound-content-55'), modified: 700000 }],
+    }),
+  });
+  assert.strictEqual(boundCheck.status, 200);
+  assert.strictEqual(boundCheck.json.existing['k-bound'], true, 'check must find the file under the token-bound folder');
+
+  // A legitimate folder literally named '..foo' must not be treated as
+  // parent-directory traversal by download path resolution.
+  const dotfooUpload = await request(
+    `${base}/api/upload?name=${encodeURIComponent('dotfoo.txt')}&category=other&sub=Phone&device=${encodeURIComponent('..foo')}&modified=121000&key=k-dotfoo`,
+    { method: 'POST', headers: { 'x-device-token': tokenA, 'content-type': 'application/octet-stream' }, body: Buffer.from('dotfoo-content') }
+  );
+  assert.strictEqual(dotfooUpload.status, 200, 'upload into ..foo folder must succeed');
+  assert.strictEqual(dotfooUpload.json.path, '..foo/other/Phone/dotfoo.txt');
+  const dotfooDl = await request(`${base}/api/download?path=${encodeURIComponent(dotfooUpload.json.path)}`, {
+    headers: { 'x-device-token': tokenA },
+  });
+  assert.strictEqual(dotfooDl.status, 200, '..foo folder file must be downloadable');
+  assert.strictEqual(dotfooDl.body, 'dotfoo-content');
+
+  // Ghost reconcile: a file deleted from disk outside the app must not
+  // keep showing up in file lists (local IPC or HTTP).
+  const ghostUpload = await request(
+    `${base}/api/upload?name=${encodeURIComponent('ghost.txt')}&category=other&sub=Phone&device=TestPhone&modified=131000&key=k-ghost`,
+    { method: 'POST', headers: { 'x-device-token': tokenA, 'content-type': 'application/octet-stream' }, body: Buffer.from('ghost-content') }
+  );
+  assert.strictEqual(ghostUpload.status, 200);
+  assert.strictEqual(server.listFilesLocal({ q: 'ghost' }).total, 1, 'ghost file listed before external delete');
+  fs.rmSync(path.join(dir, 'TestPhone', 'other', 'Phone', 'ghost.txt'));
+  assert.strictEqual(server.listFilesLocal({ q: 'ghost' }).total, 0, 'externally deleted file must disappear from local list');
+  const ghostHttp = await request(`${base}/api/files?q=ghost`, { headers: { 'x-device-token': tokenA } });
+  assert.strictEqual(ghostHttp.json.total, 0, 'externally deleted file must disappear from HTTP list');
+
+  // Startup sweep: stale upload temp files are removed, other files kept.
+  const staleTmp = path.join(metaDir, 'tmp', '.upload-stale-test.tmp');
+  const keepTmp = path.join(metaDir, 'tmp', 'keep-me.txt');
+  fs.writeFileSync(staleTmp, 'stale');
+  fs.writeFileSync(keepTmp, 'keep');
+  const srvSweep = createBackupServer({
+    receiveDir: dir,
+    metaDir,
+    port: 48990,
+    pairCode: '123456',
+    serverId: 'test-server-1',
+    version: '0.2.0',
+  });
+  await srvSweep.start();
+  assert.strictEqual(fs.existsSync(staleTmp), false, 'stale upload temp must be swept at startup');
+  assert.strictEqual(fs.existsSync(keepTmp), true, 'unrelated files in tmp dir must be kept');
+  await srvSweep.stop();
+  fs.rmSync(keepTmp, { force: true });
+
   // Revoke token
   server.revokeDevice('dev-1');
   const afterRevoke = await request(`${base}/api/info`, { headers: { 'x-device-token': token } });
@@ -220,9 +642,16 @@ async function main() {
   const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cloud-backup-next-'));
   const changed = await server.setReceiveDir(nextDir);
   assert.strictEqual(changed.receiveDir, path.resolve(nextDir));
+  // Pair code alone no longer authorizes uploads: pair again for a token.
+  const rePairRes = await request(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'x-pair-code': '123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'dev-1', deviceName: 'Pixel Phone' }),
+  });
+  assert.strictEqual(rePairRes.status, 200, 're-pair after revoke must succeed with the pair code');
   const moved = await request(uploadUrl, {
     method: 'POST',
-    headers: { 'x-pair-code': '123456', 'content-type': 'application/octet-stream' },
+    headers: { 'x-device-token': rePairRes.json.token, 'content-type': 'application/octet-stream' },
     body: Buffer.from('second folder'),
   });
   assert.strictEqual(moved.status, 200);

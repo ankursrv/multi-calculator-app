@@ -540,6 +540,7 @@ export async function checkExistingOnPc(connection, items, deviceName, { signal 
     ...authHeaders(connection),
   };
   const device = deviceName || getDeviceName();
+  const clientId = await getDeviceId().catch(() => '');
 
   for (let i = 0; i < list.length; i += 400) {
     if (signal?.aborted) break;
@@ -555,7 +556,7 @@ export async function checkExistingOnPc(connection, items, deviceName, { signal 
     try {
       const { res } = await fetchJsonWithTimeout(
         `${connection.url}/api/check`,
-        { method: 'POST', headers, body: JSON.stringify({ device, items: chunk }) },
+        { method: 'POST', headers, body: JSON.stringify({ device, deviceId: clientId, items: chunk }) },
         { signal, timeoutMs: 8000 }
       );
       if (!res.ok) break;
@@ -603,11 +604,13 @@ export async function uploadItem(connOrUrl, pairCode, item, deviceName, { signal
       if (err?.local) throw err;
     }
 
+    const clientId = await getDeviceId().catch(() => '');
     const params = new URLSearchParams({
       name: String(item?.name || 'file'),
       category: String(item?.category || 'other'),
       sub: String(item?.album || item?.folder || (item?.source === 'picked' ? 'Picked' : 'Phone')),
       device: String(deviceName || getDeviceName()),
+      deviceId: clientId,
       modified: String(item?.modified || 0),
       key: String(item?.key || ''),
     });
