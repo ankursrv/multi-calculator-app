@@ -9,9 +9,6 @@ const settingsFolderPath = document.getElementById('settingsFolderPath');
 const fileCount = document.getElementById('fileCount');
 const totalSize = document.getElementById('totalSize');
 const lastBackup = document.getElementById('lastBackup');
-const recentList = document.getElementById('recentList');
-const recentEmpty = document.getElementById('recentEmpty');
-const recentCount = document.getElementById('recentCount');
 const syncPill = document.getElementById('sync-pill');
 const transferPill = document.getElementById('transferPill');
 const transferText = document.getElementById('transferText');
@@ -35,9 +32,6 @@ const qrPlaceholder = document.getElementById('qrPlaceholder');
 const devicesList = document.getElementById('devicesList');
 const devicesEmpty = document.getElementById('devicesEmpty');
 const devicesCount = document.getElementById('devicesCount');
-const deviceFoldersList = document.getElementById('deviceFoldersList');
-const deviceFoldersEmpty = document.getElementById('deviceFoldersEmpty');
-const deviceFoldersCount = document.getElementById('deviceFoldersCount');
 
 const driveSearch = document.getElementById('driveSearch');
 const driveDevices = document.getElementById('driveDevices');
@@ -45,6 +39,16 @@ const driveCats = document.getElementById('driveCats');
 const driveSummary = document.getElementById('driveSummary');
 const driveList = document.getElementById('driveList');
 const driveEmpty = document.getElementById('driveEmpty');
+const drivePreviewEl = document.getElementById('drivePreview');
+const drivePreviewMedia = document.getElementById('drivePreviewMedia');
+const drivePreviewName = document.getElementById('drivePreviewName');
+const drivePreviewMeta = document.getElementById('drivePreviewMeta');
+const drivePreviewCounter = document.getElementById('drivePreviewCounter');
+const drivePreviewPrevBtn = document.getElementById('drivePreviewPrevBtn');
+const drivePreviewNextBtn = document.getElementById('drivePreviewNextBtn');
+const drivePreviewOpenBtn = document.getElementById('drivePreviewOpenBtn');
+const drivePreviewFolderBtn = document.getElementById('drivePreviewFolderBtn');
+const drivePreviewCloseBtn = document.getElementById('drivePreviewCloseBtn');
 
 const diskFill = document.getElementById('diskFill');
 const diskUsedText = document.getElementById('diskUsedText');
@@ -58,6 +62,8 @@ const checkUpdatesBtn = document.getElementById('checkUpdatesBtn');
 let currentState = null;
 let driveCategory = 'all';
 let driveDevice = '';
+let currentDriveFiles = [];
+let currentPreviewIndex = 0;
 let addressIndex = 0;
 let toastTimer = null;
 let lastQrKey = '';
@@ -189,81 +195,6 @@ function renderDevices(devices) {
   });
 }
 
-function renderDeviceFolders(deviceStats) {
-  deviceFoldersList.textContent = '';
-  const entries = Object.entries(deviceStats || {});
-  deviceFoldersEmpty.style.display = entries.length ? 'none' : 'block';
-  deviceFoldersCount.textContent = `${entries.length} folder${entries.length === 1 ? '' : 's'}`;
-  entries.forEach(([devName, info]) => {
-    const card = document.createElement('div');
-    card.className = 'breakdown-item device-folder-card';
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = devName;
-    const val = document.createElement('strong');
-    val.textContent = `${info.count} files · ${formatSize(info.bytes)}`;
-    const meta = document.createElement('span');
-    meta.className = 'device-folder-meta';
-    meta.textContent = info.lastBackup ? `Last: ${formatDate(info.lastBackup)}` : '';
-    const openBtn = document.createElement('button');
-    openBtn.className = 'btn small';
-    openBtn.textContent = 'Open folder';
-    openBtn.addEventListener('click', async () => {
-      const res = await window.desktop.openDeviceFolder(devName);
-      if (!res?.ok) showToast(res?.error || 'Could not open device folder');
-    });
-    card.appendChild(label);
-    card.appendChild(val);
-    if (info.lastBackup) card.appendChild(meta);
-    card.appendChild(openBtn);
-    deviceFoldersList.appendChild(card);
-  });
-}
-
-function renderRecent(recent) {
-  recentList.textContent = '';
-  const list = Array.isArray(recent) ? recent : [];
-  recentEmpty.style.display = list.length ? 'none' : 'block';
-  recentCount.textContent = `${list.length} file${list.length === 1 ? '' : 's'}`;
-  list.forEach((file) => {
-    const item = document.createElement('div');
-    item.className = 'recent-item';
-    const wrap = document.createElement('div');
-    wrap.className = 'recent-main';
-    const name = document.createElement('div');
-    name.className = 'recent-name';
-    name.textContent = file.name || 'file';
-    if (file.device) {
-      const badge = document.createElement('span');
-      badge.className = 'device-badge';
-      badge.textContent = file.device;
-      name.appendChild(badge);
-    }
-    const meta = document.createElement('div');
-    meta.className = 'recent-meta';
-    meta.textContent = `${file.path || file.category || 'other'} · ${formatDate(file.savedAt)}`;
-    wrap.appendChild(name);
-    wrap.appendChild(meta);
-    const right = document.createElement('div');
-    right.className = 'recent-right';
-    const size = document.createElement('span');
-    size.className = 'recent-size';
-    size.textContent = formatSize(file.size);
-    const openBtn = document.createElement('button');
-    openBtn.className = 'btn small';
-    openBtn.textContent = 'Open';
-    openBtn.addEventListener('click', async () => {
-      const res = await window.desktop.openFile(file.path);
-      if (res && !res.ok) showToast(res.error || 'Could not open file');
-    });
-    right.appendChild(size);
-    right.appendChild(openBtn);
-    item.appendChild(wrap);
-    item.appendChild(right);
-    recentList.appendChild(item);
-  });
-}
-
 function renderStorage(state) {
   const disk = state.disk;
   if (disk && disk.totalBytes > 0) {
@@ -323,6 +254,78 @@ function renderDriveDevicePills(devices) {
   });
 }
 
+const DRIVE_IMG_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']);
+const DRIVE_VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.3gp']);
+const DRIVE_AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.flac', '.aac']);
+
+function driveFileExt(name) {
+  const s = String(name || '');
+  const i = s.lastIndexOf('.');
+  return i >= 0 ? s.slice(i).toLowerCase() : '';
+}
+
+function driveFileKind(file) {
+  const ext = driveFileExt(file?.name || file?.path);
+  if (DRIVE_IMG_EXTS.has(ext)) return 'image';
+  if (DRIVE_VIDEO_EXTS.has(ext)) return 'video';
+  if (DRIVE_AUDIO_EXTS.has(ext)) return 'audio';
+  if (ext === '.pdf') return 'pdf';
+  if (['.zip', '.apk', '.rar', '.7z'].includes(ext) || file?.category === 'archive') return 'archive';
+  if (file?.category === 'photo' || file?.category === 'screenshot' || file?.category === 'whatsapp') return 'image';
+  return 'file';
+}
+
+function driveSvgIcon(kind) {
+  const paths = {
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+    video: '<path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+    audio: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    pdf: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6"/>',
+    archive: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
+    eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/>',
+    folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  };
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.innerHTML = paths[kind] || paths.file;
+  return svg;
+}
+
+function driveThumbEl(file) {
+  const kind = driveFileKind(file);
+  const box = document.createElement('div');
+  box.className = 'drive-thumb';
+  const fallback = () => {
+    box.textContent = '';
+    box.appendChild(driveSvgIcon(kind));
+  };
+  if (kind === 'image' && file.url) {
+    const img = document.createElement('img');
+    img.src = file.url;
+    img.alt = file.name || '';
+    img.loading = 'lazy';
+    img.addEventListener('error', fallback);
+    box.appendChild(img);
+  } else if (kind === 'video' && file.url) {
+    const v = document.createElement('video');
+    v.src = file.url;
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'metadata';
+    v.addEventListener('error', fallback);
+    box.appendChild(v);
+  } else {
+    fallback();
+  }
+  return box;
+}
+
 async function refreshDrive() {
   const res = await window.desktop.listFiles({
     q: driveSearch.value || '',
@@ -332,6 +335,7 @@ async function refreshDrive() {
   });
   renderDriveDevicePills(res?.devices || []);
   const files = res?.files || [];
+  currentDriveFiles = files;
   if (files.length === 0) {
     driveSummary.textContent = '0 files';
   } else {
@@ -339,54 +343,163 @@ async function refreshDrive() {
   }
   driveList.textContent = '';
   driveEmpty.classList.toggle('hidden', files.length > 0);
-  files.forEach((file) => {
-    const item = document.createElement('div');
-    item.className = 'recent-item';
-    const wrap = document.createElement('div');
-    wrap.className = 'recent-main';
+  if (!drivePreviewEl.classList.contains('hidden')) {
+    if (currentPreviewIndex >= files.length) closeDrivePreview();
+    else renderDrivePreview();
+  }
+  files.forEach((file, idx) => {
+    const card = document.createElement('div');
+    card.className = 'drive-card';
+    card.tabIndex = 0;
+    card.title = file.name || '';
+
+    const actions = document.createElement('div');
+    actions.className = 'drive-card-actions';
+    const previewBtn = document.createElement('button');
+    previewBtn.type = 'button';
+    previewBtn.className = 'drive-icon-btn';
+    previewBtn.title = 'Preview';
+    previewBtn.setAttribute('aria-label', `Preview ${file.name || 'file'}`);
+    previewBtn.appendChild(driveSvgIcon('eye'));
+    previewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDrivePreview(idx);
+    });
+    const folderBtn = document.createElement('button');
+    folderBtn.type = 'button';
+    folderBtn.className = 'drive-icon-btn';
+    folderBtn.title = 'Show in folder';
+    folderBtn.setAttribute('aria-label', `Show ${file.name || 'file'} in folder`);
+    folderBtn.appendChild(driveSvgIcon('folder'));
+    folderBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const r = await window.desktop.showInFolder(file.path);
+      if (r && !r.ok) showToast(r.error || 'Could not open folder');
+    });
+    actions.appendChild(previewBtn);
+    actions.appendChild(folderBtn);
+
     const name = document.createElement('div');
-    name.className = 'recent-name';
+    name.className = 'drive-name';
     name.textContent = file.name || 'file';
-    if (file.device) {
-      const badge = document.createElement('span');
-      badge.className = 'device-badge';
-      badge.textContent = file.device;
-      name.appendChild(badge);
-    }
+    name.title = file.name || '';
     const meta = document.createElement('div');
-    meta.className = 'recent-meta';
-    meta.textContent = `${file.device || 'Phone'} / ${file.sub || file.category} · ${formatDate(file.savedAt)}`;
-    wrap.appendChild(name);
-    wrap.appendChild(meta);
+    meta.className = 'drive-meta';
+    meta.textContent = `${file.device || 'Phone'} / ${file.sub || file.category || 'other'} · ${formatSize(file.size)}`;
+    meta.title = `${file.path || ''} · ${formatDate(file.savedAt)}`;
 
-    const right = document.createElement('div');
-    right.className = 'recent-right';
-    const size = document.createElement('span');
-    size.className = 'recent-size';
-    size.textContent = formatSize(file.size);
-    const openBtn = document.createElement('button');
-    openBtn.className = 'btn small';
-    openBtn.textContent = 'Open';
-    openBtn.addEventListener('click', async () => {
-      const res = await window.desktop.openFile(file.path);
-      if (res && !res.ok) showToast(res.error || 'Could not open file');
+    card.appendChild(actions);
+    card.appendChild(driveThumbEl(file));
+    card.appendChild(name);
+    card.appendChild(meta);
+    card.addEventListener('click', () => openDrivePreview(idx));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDrivePreview(idx);
+      }
     });
-    const showBtn = document.createElement('button');
-    showBtn.className = 'btn small';
-    showBtn.textContent = 'Folder';
-    showBtn.addEventListener('click', async () => {
-      const res = await window.desktop.showInFolder(file.path);
-      if (res && !res.ok) showToast(res.error || 'Could not open folder');
-    });
-    right.appendChild(size);
-    right.appendChild(openBtn);
-    right.appendChild(showBtn);
-
-    item.appendChild(wrap);
-    item.appendChild(right);
-    driveList.appendChild(item);
+    driveList.appendChild(card);
   });
 }
+
+function openDrivePreview(idx) {
+  if (!currentDriveFiles.length) return;
+  currentPreviewIndex = Math.max(0, Math.min(Number(idx) || 0, currentDriveFiles.length - 1));
+  drivePreviewEl.classList.remove('hidden');
+  renderDrivePreview();
+  drivePreviewCloseBtn?.focus();
+}
+
+function closeDrivePreview() {
+  drivePreviewEl.classList.add('hidden');
+  drivePreviewMedia.innerHTML = '';
+}
+
+function stepDrivePreview(delta) {
+  const next = currentPreviewIndex + delta;
+  if (next < 0 || next >= currentDriveFiles.length) return;
+  currentPreviewIndex = next;
+  renderDrivePreview();
+}
+
+function renderDrivePreview() {
+  const file = currentDriveFiles[currentPreviewIndex];
+  if (!file) return;
+  const kind = driveFileKind(file);
+  drivePreviewName.textContent = file.name || 'file';
+  drivePreviewName.title = file.name || '';
+  const metaText = `${file.device || 'Phone'} / ${file.path || file.category || 'other'} · ${formatSize(file.size)} · ${formatDate(file.savedAt)}`;
+  drivePreviewMeta.textContent = metaText;
+  drivePreviewMeta.title = metaText;
+  drivePreviewCounter.textContent = `${currentPreviewIndex + 1} / ${currentDriveFiles.length}`;
+  drivePreviewPrevBtn.disabled = currentPreviewIndex <= 0;
+  drivePreviewNextBtn.disabled = currentPreviewIndex >= currentDriveFiles.length - 1;
+
+  const media = drivePreviewMedia;
+  media.innerHTML = '';
+  if (kind === 'image' && file.url) {
+    const img = document.createElement('img');
+    img.src = file.url;
+    img.alt = file.name || '';
+    media.appendChild(img);
+  } else if (kind === 'video' && file.url) {
+    const v = document.createElement('video');
+    v.src = file.url;
+    v.controls = true;
+    v.playsInline = true;
+    media.appendChild(v);
+  } else if (kind === 'audio' && file.url) {
+    const wrap = document.createElement('div');
+    wrap.className = 'drive-preview-audio';
+    wrap.appendChild(driveSvgIcon('audio'));
+    const a = document.createElement('audio');
+    a.src = file.url;
+    a.controls = true;
+    wrap.appendChild(a);
+    media.appendChild(wrap);
+  } else if (kind === 'pdf' && file.url) {
+    const embed = document.createElement('embed');
+    embed.src = file.url;
+    embed.type = 'application/pdf';
+    media.appendChild(embed);
+  } else {
+    const wrap = document.createElement('div');
+    wrap.className = 'drive-preview-audio';
+    wrap.appendChild(driveSvgIcon(kind));
+    const hint = document.createElement('p');
+    hint.className = 'muted';
+    hint.textContent = 'No preview for this file type here. Use Open to view it.';
+    wrap.appendChild(hint);
+    media.appendChild(wrap);
+  }
+}
+
+drivePreviewCloseBtn?.addEventListener('click', closeDrivePreview);
+drivePreviewEl?.addEventListener('click', (e) => {
+  if (e.target === drivePreviewEl) closeDrivePreview();
+});
+drivePreviewPrevBtn?.addEventListener('click', () => stepDrivePreview(-1));
+drivePreviewNextBtn?.addEventListener('click', () => stepDrivePreview(1));
+drivePreviewOpenBtn?.addEventListener('click', async () => {
+  const file = currentDriveFiles[currentPreviewIndex];
+  if (!file) return;
+  const res = await window.desktop.openFile(file.path);
+  if (res && !res.ok) showToast(res.error || 'Could not open file');
+});
+drivePreviewFolderBtn?.addEventListener('click', async () => {
+  const file = currentDriveFiles[currentPreviewIndex];
+  if (!file) return;
+  const res = await window.desktop.showInFolder(file.path);
+  if (res && !res.ok) showToast(res.error || 'Could not open folder');
+});
+document.addEventListener('keydown', (e) => {
+  if (!drivePreviewEl || drivePreviewEl.classList.contains('hidden')) return;
+  if (e.key === 'Escape') closeDrivePreview();
+  else if (e.key === 'ArrowLeft') stepDrivePreview(-1);
+  else if (e.key === 'ArrowRight') stepDrivePreview(1);
+});
+
 
 function setCheckUpdatesBtn(label, disabled, action) {
   if (!checkUpdatesBtn) return;
@@ -467,9 +580,7 @@ function render(state) {
   watermarkToggle.checked = !!currentState.watermarkEnabled;
 
   renderAddresses(currentState.addresses || []);
-  renderDeviceFolders(currentState.stats?.devices || {});
   renderDevices(currentState.pairedDevices || []);
-  renderRecent(currentState.recent || []);
   renderStorage(currentState);
   renderUpdateStatus(currentState.updateStatus);
   refreshQr(currentState);

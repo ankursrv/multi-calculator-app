@@ -240,20 +240,6 @@
         <section class="neu-card">
           <div class="section-head">
             <div>
-              <span class="eyebrow">Phone Folders</span>
-              <h3>Backups by device</h3>
-            </div>
-            <span id="deviceFoldersCount" class="muted">0 folders</span>
-          </div>
-          <div id="deviceFoldersEmpty" class="empty-well neu-inset">
-            Each phone automatically gets its own folder (e.g. Vivo, Oppo). Back up a phone to see its folder here.
-          </div>
-          <div id="deviceFoldersList" class="breakdown-grid"></div>
-        </section>
-
-        <section class="neu-card">
-          <div class="section-head">
-            <div>
               <span class="eyebrow">Paired Phones</span>
               <h3>Trusted devices</h3>
             </div>
@@ -265,19 +251,6 @@
           <div id="devicesList" class="item-list"></div>
         </section>
 
-        <section class="neu-card">
-          <div class="section-head">
-            <div>
-              <span class="eyebrow">Activity</span>
-              <h3>Recent uploads</h3>
-            </div>
-            <span id="recentCount" class="muted">0 files</span>
-          </div>
-          <div id="recentEmpty" class="empty-well neu-inset">
-            No files yet. Back up from the phone app to see files here.
-          </div>
-          <div id="recentList" class="item-list"></div>
-        </section>
       </main>
 
       <!-- TAB 2: PC Drive Browser -->
@@ -314,7 +287,7 @@
           </div>
 
           <div id="driveEmpty" class="empty-well neu-inset hidden">No backed-up files match this filter.</div>
-          <div id="driveList" class="item-list drive-list"></div>
+          <div id="driveList" class="drive-grid"></div>
         </section>
       </main>
 
@@ -397,6 +370,30 @@
           </div>
         </section>
       </main>
+    </div>
+
+    <div id="drivePreview" class="drive-preview hidden" role="dialog" aria-label="File preview">
+      <div class="drive-preview-card neu-card">
+        <div class="drive-preview-head">
+          <div class="drive-preview-titlewrap">
+            <h3 id="drivePreviewName">-</h3>
+            <p id="drivePreviewMeta" class="drive-preview-meta muted">-</p>
+          </div>
+          <button id="drivePreviewCloseBtn" class="folder-badge-btn" type="button" title="Close">×</button>
+        </div>
+        <div class="drive-preview-stage">
+          <button id="drivePreviewPrevBtn" class="btn drive-nav-btn" type="button" title="Previous file">‹</button>
+          <div id="drivePreviewMedia" class="drive-preview-media"></div>
+          <button id="drivePreviewNextBtn" class="btn drive-nav-btn" type="button" title="Next file">›</button>
+        </div>
+        <div class="drive-preview-foot">
+          <span id="drivePreviewCounter" class="muted">-</span>
+          <div class="drive-preview-actions">
+            <button id="drivePreviewFolderBtn" class="btn" type="button">Folder</button>
+            <button id="drivePreviewOpenBtn" class="btn primary" type="button">Open</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script src="renderer.js"></script>

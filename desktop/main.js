@@ -4,7 +4,7 @@ const { execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 const QRCode = require('qrcode');
 const { createBackupServer } = require('./server');
 
@@ -454,7 +454,12 @@ if (!gotLock) {
 
     ipcMain.handle('list-files', (_event, query) => {
       if (!backupServer) return { total: 0, files: [] };
-      return backupServer.listFilesLocal(query || {});
+      const res = backupServer.listFilesLocal(query || {});
+      const files = (res.files || []).map((f) => {
+        const abs = resolveInsideReceiveDir(f.path);
+        return { ...f, url: abs ? pathToFileURL(abs).href : '' };
+      });
+      return { ...res, files };
     });
 
     ipcMain.handle('open-file', async (_event, relPath) => {
