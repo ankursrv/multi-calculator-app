@@ -1,6 +1,8 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, Tray, Menu } = require('electron');
 const { autoUpdater } = require('electron-updater');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -141,6 +143,57 @@ function sendState(state) {
 // switch the server root first and persist config only after that succeeds,
 // so a failure cannot leave config and the running server pointing at
 // different folders until the next restart.
+const activeTranscodes = new Set();
+let ffmpegBinaryCache = null;
+
+function getFfmpegPath() {
+  if (ffmpegBinaryCache !== null) return ffmpegBinaryCache;
+  try {
+    const p = require('ffmpeg-static');
+    ffmpegBinaryCache = typeof p === 'string' && p ? (app.isPackaged ? p.replace(/\.asar([\\/])/, '.asar.unpacked$1') : p) : null;
+  } catch {
+    ffmpegBinaryCache = null;
+  }
+  return ffmpegBinaryCache;
+}
+
+function mediaCacheDir(kind) {
+  const dir = path.join(app.getPath('userData'), 'media-cache', kind);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function mediaCacheKey(absPath) {
+  try {
+    const st = fs.statSync(absPath);
+    return crypto.createHash('sha1').update(`${absPath}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 24);
+  } catch {
+    return crypto.createHash('sha1').update(absPath).digest('hex').slice(0, 24);
+  }
+}
+
+function cleanupMediaCache() {
+  try {
+    const root = path.join(app.getPath('userData'), 'media-cache');
+    if (!fs.existsSync(root)) return;
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    for (const kind of fs.readdirSync(root)) {
+      const dir = path.join(root, kind);
+      try {
+        if (!fs.statSync(dir).isDirectory()) continue;
+        for (const name of fs.readdirSync(dir)) {
+          const fp = path.join(dir, name);
+          try {
+            if (fs.statSync(fp).mtimeMs < cutoff) fs.rmSync(fp, { force: true });
+          } catch {}
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
+const VIDEO_EXTS_FOR_MEDIA = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.3gp']);
+
 async function applyReceiveDir(nextDir) {
   const raw = String(nextDir || '').trim();
   if (!raw) throw new Error('Folder path is required.');
@@ -462,6 +515,87 @@ if (!gotLock) {
       return { ...res, files };
     });
 
+    ipcMain.handle('video-thumb', async (_event, relPath) => {
+      const abs = resolveInsideReceiveDir(relPath);
+      if (!abs || !fs.existsSync(abs)) return { ok: false };
+      if (!VIDEO_EXTS_FOR_MEDIA.has(path.extname(abs).toLowerCase())) return { ok: false };
+      const ffmpegPath = getFfmpegPath();
+      if (!ffmpegPath) return { ok: false };
+      try {
+        const dir = mediaCacheDir('thumbs');
+        const out = path.join(dir, `${mediaCacheKey(abs)}.jpg`);
+        if (fs.existsSync(out)) return { ok: true, url: pathToFileURL(out).href };
+        const tmp = `${out}.${process.pid}.tmp.jpg`;
+        try {
+          await execFileAsync(ffmpegPath, ['-ss', '1', '-i', abs, '-frames:v', '1', '-vf', 'scale=426:-1', '-y', tmp]);
+        } catch {
+          await execFileAsync(ffmpegPath, ['-i', abs, '-frames:v', '1', '-vf', 'scale=426:-1', '-y', tmp]);
+        }
+        fs.renameSync(tmp, out);
+        return { ok: true, url: pathToFileURL(out).href };
+      } catch {
+        return { ok: false };
+      }
+    });
+
+    ipcMain.handle('transcode-video', async (_event, relPath) => {
+      const abs = resolveInsideReceiveDir(relPath);
+      if (!abs || !fs.existsSync(abs)) return { ok: false, error: 'File not found.' };
+      const ffmpegPath = getFfmpegPath();
+      if (!ffmpegPath) return { ok: false, error: 'Video converter is not available in this build.' };
+      const key = mediaCacheKey(abs);
+      const dir = mediaCacheDir('transcoded');
+      const out = path.join(dir, `${key}.mp4`);
+      if (fs.existsSync(out)) return { ok: true, url: pathToFileURL(out).href };
+      if (activeTranscodes.has(key)) return { ok: false, error: 'This video is already being converted.' };
+      activeTranscodes.add(key);
+      const tmp = `${out}.${process.pid}.tmp.mp4`;
+      try {
+        await new Promise((resolve, reject) => {
+          const child = spawn(ffmpegPath, ['-i', abs, '-vf', 'scale=min(1280\\,iw):-2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-y', tmp], { windowsHide: true });
+          let totalSec = 0;
+          let buf = '';
+          const parseTime = (s) => {
+            const m = s.match(/(\d+):(\d+):(\d+(?:\.\d+)?)/);
+            return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : 0;
+          };
+          child.stderr.on('data', (chunk) => {
+            buf += chunk.toString();
+            const dm = buf.match(/Duration:\s*(\d+:\d+:\d+(?:\.\d+)?)/);
+            if (dm && !totalSec) totalSec = parseTime(dm[1]);
+            const tm = [...buf.matchAll(/time=(\d+:\d+:\d+(?:\.\d+)?)/g)].pop();
+            if (tm && totalSec > 0 && mainWindow && !mainWindow.isDestroyed()) {
+              const pct = Math.min(99, Math.round((parseTime(tm[1]) / totalSec) * 100));
+              mainWindow.webContents.send('transcode-progress', { relPath, percent: pct });
+            }
+            if (buf.length > 20000) buf = buf.slice(-5000);
+          });
+          child.on('error', reject);
+          child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('Conversion failed'))));
+        });
+        fs.renameSync(tmp, out);
+        return { ok: true, url: pathToFileURL(out).href };
+      } catch {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+        return { ok: false, error: 'Video conversion failed. Try opening it from its folder.' };
+      } finally {
+        activeTranscodes.delete(key);
+      }
+    });
+
+    ipcMain.handle('read-file-bytes', async (_event, relPath) => {
+      const abs = resolveInsideReceiveDir(relPath);
+      if (!abs || !fs.existsSync(abs)) return { ok: false, error: 'File not found.' };
+      try {
+        const st = await fs.promises.stat(abs);
+        if (st.size > 25 * 1024 * 1024) return { ok: false, error: 'File is too large for in-app preview.' };
+        const data = await fs.promises.readFile(abs);
+        return { ok: true, data };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Could not read file.' };
+      }
+    });
+
     ipcMain.handle('open-file', async (_event, relPath) => {
       const target = resolveInsideReceiveDir(relPath);
       if (!target || !fs.existsSync(target)) return { ok: false, error: 'File not found.' };
@@ -590,6 +724,7 @@ if (!gotLock) {
     });
 
     config = loadConfig();
+    cleanupMediaCache();
     applyAutoStartSetting(config.autoStart);
     try {
       await startServer();

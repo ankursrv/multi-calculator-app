@@ -20,6 +20,14 @@ contextBridge.exposeInMainWorld('desktop', {
   setAutoStart: (enabled) => ipcRenderer.invoke('set-auto-start', enabled),
   revokeDevice: (deviceId) => ipcRenderer.invoke('revoke-device', deviceId),
   listFiles: (query) => ipcRenderer.invoke('list-files', query),
+  videoThumb: (relPath) => ipcRenderer.invoke('video-thumb', relPath),
+  transcodeVideo: (relPath) => ipcRenderer.invoke('transcode-video', relPath),
+  readFileBytes: (relPath) => ipcRenderer.invoke('read-file-bytes', relPath),
+  onTranscodeProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('transcode-progress', listener);
+    return () => ipcRenderer.removeListener('transcode-progress', listener);
+  },
   openFile: (relPath) => ipcRenderer.invoke('open-file', relPath),
   showInFolder: (relPath) => ipcRenderer.invoke('show-in-folder', relPath),
   checkUpdates: () => ipcRenderer.invoke('check-updates'),

@@ -310,18 +310,153 @@ function driveThumbEl(file) {
     img.loading = 'lazy';
     img.addEventListener('error', fallback);
     box.appendChild(img);
-  } else if (kind === 'video' && file.url) {
-    const v = document.createElement('video');
-    v.src = file.url;
-    v.muted = true;
-    v.playsInline = true;
-    v.preload = 'metadata';
-    v.addEventListener('error', fallback);
-    box.appendChild(v);
+  } else if (kind === 'video') {
+    fallback();
+    window.desktop
+      .videoThumb(file.path)
+      .then((res) => {
+        if (res?.ok && res.url) {
+          box.textContent = '';
+          const img = document.createElement('img');
+          img.src = res.url;
+          img.alt = file.name || '';
+          img.loading = 'lazy';
+          img.addEventListener('error', fallback);
+          box.appendChild(img);
+        }
+      })
+      .catch(() => {});
+  } else if (kind === 'pdf') {
+    fallback();
+    renderPdfThumb(file, box).catch(() => {});
   } else {
     fallback();
   }
   return box;
+}
+
+const pdfDocCache = new Map();
+
+async function loadPdfDoc(file) {
+  const key = file.path;
+  if (pdfDocCache.has(key)) return pdfDocCache.get(key);
+  if (window.pdfjsLib && !window.__pdfWorkerSet) {
+    try {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'node_modules/pdfjs-dist/build/pdf.worker.min.js';
+    } catch {}
+    window.__pdfWorkerSet = true;
+  }
+  if (!window.pdfjsLib) throw new Error('PDF renderer not available');
+  const promise = (async () => {
+    const res = await window.desktop.readFileBytes(file.path);
+    if (!res?.ok) throw new Error(res?.error || 'Could not read PDF');
+    return window.pdfjsLib.getDocument({ data: res.data }).promise;
+  })();
+  pdfDocCache.set(key, promise);
+  while (pdfDocCache.size > 6) {
+    const oldest = pdfDocCache.keys().next().value;
+    if (oldest === key) break;
+    const old = pdfDocCache.get(oldest);
+    pdfDocCache.delete(oldest);
+    try {
+      (await old)?.destroy?.();
+    } catch {}
+  }
+  return promise;
+}
+
+async function renderPdfThumb(file, box) {
+  const doc = await loadPdfDoc(file);
+  const page = await doc.getPage(1);
+  const viewport = page.getViewport({ scale: 2 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  const out = document.createElement('canvas');
+  out.width = 426;
+  out.height = Math.max(1, Math.round(viewport.height * (426 / viewport.width)));
+  out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
+  const img = document.createElement('img');
+  img.src = out.toDataURL('image/jpeg', 0.82);
+  img.alt = file.name || '';
+  box.textContent = '';
+  box.appendChild(img);
+}
+
+async function renderPdfPopup(file, media) {
+  media.innerHTML = '';
+  const hint = document.createElement('p');
+  hint.className = 'muted';
+  hint.textContent = 'Loading PDF...';
+  media.appendChild(hint);
+  try {
+    const doc = await loadPdfDoc(file);
+    if (currentDriveFiles[currentPreviewIndex] !== file) return;
+    let pageNum = 1;
+    const wrap = document.createElement('div');
+    wrap.className = 'drive-pdf-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'drive-pdf-bar';
+    const prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'btn small';
+    prev.textContent = '‹ Page';
+    const label = document.createElement('span');
+    label.className = 'muted';
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'btn small';
+    next.textContent = 'Page ›';
+    bar.appendChild(prev);
+    bar.appendChild(label);
+    bar.appendChild(next);
+    const scroller = document.createElement('div');
+    scroller.className = 'drive-pdf-scroll';
+    wrap.appendChild(bar);
+    wrap.appendChild(scroller);
+    media.innerHTML = '';
+    media.appendChild(wrap);
+    const draw = async () => {
+      const page = await doc.getPage(pageNum);
+      if (currentDriveFiles[currentPreviewIndex] !== file) return;
+      const viewport = page.getViewport({ scale: 2 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      if (currentDriveFiles[currentPreviewIndex] !== file) return;
+      scroller.innerHTML = '';
+      scroller.appendChild(canvas);
+      label.textContent = `Page ${pageNum} / ${doc.numPages}`;
+      prev.disabled = pageNum <= 1;
+      next.disabled = pageNum >= doc.numPages;
+    };
+    prev.addEventListener('click', () => {
+      if (pageNum > 1) {
+        pageNum--;
+        draw().catch(() => {});
+      }
+    });
+    next.addEventListener('click', () => {
+      if (pageNum < doc.numPages) {
+        pageNum++;
+        draw().catch(() => {});
+      }
+    });
+    await draw();
+  } catch {
+    if (currentDriveFiles[currentPreviewIndex] !== file) return;
+    media.innerHTML = '';
+    const wrap = document.createElement('div');
+    wrap.className = 'drive-preview-audio';
+    wrap.appendChild(driveSvgIcon('pdf'));
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = 'No preview for this file type here. Use the folder icon on the card to open it.';
+    wrap.appendChild(p);
+    media.appendChild(wrap);
+  }
 }
 
 async function refreshDrive() {
@@ -442,11 +577,71 @@ function renderDrivePreview() {
     img.alt = file.name || '';
     media.appendChild(img);
   } else if (kind === 'video' && file.url) {
+    const wrap = document.createElement('div');
+    wrap.className = 'drive-preview-video';
     const v = document.createElement('video');
     v.src = file.url;
     v.controls = true;
     v.playsInline = true;
-    media.appendChild(v);
+    const conv = document.createElement('div');
+    conv.className = 'drive-preview-audio hidden';
+    conv.appendChild(driveSvgIcon('video'));
+    const convLabel = document.createElement('p');
+    convLabel.className = 'muted';
+    convLabel.textContent = 'Converting video for preview... 0%';
+    conv.appendChild(convLabel);
+    const bar = document.createElement('div');
+    bar.className = 'transcode-bar';
+    const fill = document.createElement('div');
+    fill.className = 'transcode-bar-fill';
+    bar.appendChild(fill);
+    conv.appendChild(bar);
+    const fallback = document.createElement('div');
+    fallback.className = 'drive-preview-audio hidden';
+    fallback.appendChild(driveSvgIcon('video'));
+    const fh = document.createElement('p');
+    fh.className = 'muted';
+    fh.textContent = 'This video cannot be previewed here. Use the folder icon on the card to open it in your player.';
+    fallback.appendChild(fh);
+    wrap.appendChild(v);
+    wrap.appendChild(conv);
+    wrap.appendChild(fallback);
+    media.appendChild(wrap);
+    let settled = false;
+    const startTranscode = async () => {
+      if (settled) return;
+      settled = 'transcoding';
+      v.classList.add('hidden');
+      conv.classList.remove('hidden');
+      const off = window.desktop.onTranscodeProgress?.((p) => {
+        if (p && p.relPath === file.path) {
+          const pct = Math.round(Number(p.percent) || 0);
+          convLabel.textContent = `Converting video for preview... ${pct}%`;
+          fill.style.width = pct + '%';
+        }
+      });
+      const res = await window.desktop.transcodeVideo(file.path).catch(() => null);
+      off?.();
+      if (currentDriveFiles[currentPreviewIndex] !== file) return;
+      if (res?.ok && res.url) {
+        v.src = res.url;
+        v.classList.remove('hidden');
+        conv.classList.add('hidden');
+        v.load();
+      } else {
+        conv.classList.add('hidden');
+        fallback.classList.remove('hidden');
+      }
+    };
+    v.addEventListener('loadedmetadata', () => {
+      settled = true;
+    });
+    v.addEventListener('error', () => {
+      if (!settled) startTranscode();
+    });
+    setTimeout(() => {
+      if (!settled && v.readyState === 0) startTranscode();
+    }, 2500);
   } else if (kind === 'audio' && file.url) {
     const wrap = document.createElement('div');
     wrap.className = 'drive-preview-audio';
@@ -456,11 +651,8 @@ function renderDrivePreview() {
     a.controls = true;
     wrap.appendChild(a);
     media.appendChild(wrap);
-  } else if (kind === 'pdf' && file.url) {
-    const embed = document.createElement('embed');
-    embed.src = file.url;
-    embed.type = 'application/pdf';
-    media.appendChild(embed);
+  } else if (kind === 'pdf') {
+    renderPdfPopup(file, media);
   } else {
     const wrap = document.createElement('div');
     wrap.className = 'drive-preview-audio';

@@ -1077,6 +1077,60 @@ h3 {
   cursor: default;
 }
 
+.drive-preview-video {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  color: var(--accent-dark);
+}
+
+.transcode-bar {
+  width: min(420px, 80vw);
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.15);
+  overflow: hidden;
+}
+
+.transcode-bar-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.drive-pdf-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.drive-pdf-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.drive-pdf-scroll {
+  overflow-y: auto;
+  max-height: 52vh;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.drive-pdf-scroll canvas {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  background: #fff;
+}
+
 .drive-preview-foot {
   display: flex;
   align-items: center;
