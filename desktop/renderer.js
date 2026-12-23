@@ -46,8 +46,6 @@ const drivePreviewMeta = document.getElementById('drivePreviewMeta');
 const drivePreviewCounter = document.getElementById('drivePreviewCounter');
 const drivePreviewPrevBtn = document.getElementById('drivePreviewPrevBtn');
 const drivePreviewNextBtn = document.getElementById('drivePreviewNextBtn');
-const drivePreviewOpenBtn = document.getElementById('drivePreviewOpenBtn');
-const drivePreviewFolderBtn = document.getElementById('drivePreviewFolderBtn');
 const drivePreviewCloseBtn = document.getElementById('drivePreviewCloseBtn');
 
 const diskFill = document.getElementById('diskFill');
@@ -481,18 +479,6 @@ drivePreviewEl?.addEventListener('click', (e) => {
 });
 drivePreviewPrevBtn?.addEventListener('click', () => stepDrivePreview(-1));
 drivePreviewNextBtn?.addEventListener('click', () => stepDrivePreview(1));
-drivePreviewOpenBtn?.addEventListener('click', async () => {
-  const file = currentDriveFiles[currentPreviewIndex];
-  if (!file) return;
-  const res = await window.desktop.openFile(file.path);
-  if (res && !res.ok) showToast(res.error || 'Could not open file');
-});
-drivePreviewFolderBtn?.addEventListener('click', async () => {
-  const file = currentDriveFiles[currentPreviewIndex];
-  if (!file) return;
-  const res = await window.desktop.showInFolder(file.path);
-  if (res && !res.ok) showToast(res.error || 'Could not open folder');
-});
 document.addEventListener('keydown', (e) => {
   if (!drivePreviewEl || drivePreviewEl.classList.contains('hidden')) return;
   if (e.key === 'Escape') closeDrivePreview();
