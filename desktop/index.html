@@ -212,7 +212,7 @@
               >
                 <span class="folder-path" id="folderPath">-</span>
               </button>
-              <button id="openFolderIconBtn" class="folder-badge-btn" type="button" title="Open backup folder">
+              <button id="openFolderIconBtn" class="folder-badge-btn" type="button" title="Change backup folder">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
@@ -355,7 +355,7 @@
               id="settingsOpenFolderIconBtn"
               class="folder-badge-btn"
               type="button"
-              title="Open backup folder"
+              title="Change backup folder"
             >
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round" />
@@ -363,11 +363,6 @@
             </button>
           </div>
 
-          <div class="folder-input-row">
-            <input id="folderPathInput" class="search-input neu-inset" type="text" placeholder="F:\PC Cloud Backup" />
-            <button id="setFolderBtn" class="btn" type="button">Set Folder</button>
-          </div>
-          <p class="muted folder-input-hint">Type a full folder path and press Set Folder, or click the path above to browse.</p>
 
           <label class="toggle-row">
             <div>
@@ -403,6 +398,29 @@
         </section>
       </main>
     </div>
+
+    <div id="folderPicker" class="folder-picker hidden" role="dialog" aria-label="Choose backup folder">
+      <div class="folder-picker-card neu-card">
+        <div class="folder-picker-head">
+          <h3>Choose backup folder</h3>
+          <button id="folderPickerCloseBtn" class="folder-badge-btn" type="button" title="Cancel">×</button>
+        </div>
+        <div id="folderDrives" class="folder-drives"></div>
+        <div id="folderPickerPath" class="folder-picker-path">-</div>
+        <div id="folderPickerList" class="folder-picker-list"></div>
+        <p id="folderPickerError" class="folder-picker-error hidden"></p>
+        <div class="folder-picker-newrow">
+          <input id="folderPickerNewName" class="search-input neu-inset" type="text" placeholder="New folder name" />
+          <button id="folderPickerCreateBtn" class="btn" type="button">New Folder</button>
+        </div>
+        <div class="folder-picker-actions">
+          <button id="folderPickerCancelBtn" class="btn" type="button">Cancel</button>
+          <button id="folderPickerSelectBtn" class="btn primary" type="button">Select This Folder</button>
+        </div>
+        <p class="muted">Single-click a folder to select it, double-click to open it, then press Select This Folder.</p>
+      </div>
+    </div>
+
     <script src="renderer.js"></script>
   </body>
 </html>

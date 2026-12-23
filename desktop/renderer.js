@@ -6,8 +6,12 @@ const copyCodeBtn = document.getElementById('copyCodeBtn');
 const otpDigits = document.getElementById('otpDigits');
 const folderPath = document.getElementById('folderPath');
 const settingsFolderPath = document.getElementById('settingsFolderPath');
-const folderPathInput = document.getElementById('folderPathInput');
-const setFolderBtn = document.getElementById('setFolderBtn');
+const folderPicker = document.getElementById('folderPicker');
+const folderDrivesEl = document.getElementById('folderDrives');
+const folderPickerPath = document.getElementById('folderPickerPath');
+const folderPickerList = document.getElementById('folderPickerList');
+const folderPickerError = document.getElementById('folderPickerError');
+const folderPickerNewName = document.getElementById('folderPickerNewName');
 const fileCount = document.getElementById('fileCount');
 const totalSize = document.getElementById('totalSize');
 const lastBackup = document.getElementById('lastBackup');
@@ -464,9 +468,6 @@ function render(state) {
   renderPairCodeDigits(currentState.pairCode);
   folderPath.textContent = currentState.receiveDir || '-';
   settingsFolderPath.textContent = currentState.receiveDir || '-';
-  if (folderPathInput && document.activeElement !== folderPathInput) {
-    folderPathInput.value = currentState.receiveDir || '';
-  }
   serverVersion.textContent = currentState.version ? `Version ${currentState.version}` : '';
   autoStartToggle.checked = !!currentState.autoStart;
   watermarkToggle.checked = !!currentState.watermarkEnabled;
@@ -519,47 +520,127 @@ driveCats.addEventListener('click', (e) => {
 driveSearch.addEventListener('input', () => refreshDrive());
 document.getElementById('refreshDriveBtn').addEventListener('click', () => refreshDrive());
 
-async function openBackupFolder() {
-  const res = await window.desktop.openFolder();
-  if (!res || !res.ok) showToast('Could not open folder');
+// In-app folder picker: the folder icon / path opens this picker instead
+// of the native Windows dialog, whose Select button users could not find
+// (and which could report canceled after a selection). Single-click
+// selects, double-click opens, Select This Folder applies.
+let pickerCurrentPath = '';
+let pickerSelectedPath = '';
+
+function showPickerError(msg) {
+  if (!folderPickerError) return;
+  folderPickerError.textContent = msg || '';
+  folderPickerError.classList.toggle('hidden', !msg);
 }
 
-async function chooseBackupFolder() {
-  const res = await window.desktop.chooseFolder();
-  if (res && res.canceled) {
-    showToast('No folder selected');
-    return;
+function renderPickerDir(res) {
+  pickerCurrentPath = res.path;
+  pickerSelectedPath = res.path;
+  folderPickerPath.textContent = res.path;
+
+  folderDrivesEl.innerHTML = '';
+  for (const drive of res.drives || []) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'drive-chip' + (res.path.toLowerCase().startsWith(drive.path.toLowerCase()) ? ' active' : '');
+    chip.textContent = drive.label;
+    chip.addEventListener('click', () => loadPickerDir(drive.path));
+    folderDrivesEl.appendChild(chip);
   }
+
+  folderPickerList.innerHTML = '';
+  if (res.parent) {
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'folder-item';
+    up.textContent = '..  (Up one level)';
+    up.addEventListener('click', () => loadPickerDir(res.parent));
+    folderPickerList.appendChild(up);
+  }
+  if (!res.entries || !res.entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'No folders here. Press Select This Folder to use this folder, or create a new one below.';
+    folderPickerList.appendChild(empty);
+  }
+  for (const entry of res.entries || []) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'folder-item';
+    item.textContent = entry.name;
+    item.addEventListener('click', () => {
+      pickerSelectedPath = entry.path;
+      folderPickerPath.textContent = entry.path;
+      folderPickerList.querySelectorAll('.folder-item').forEach((n) => n.classList.remove('selected'));
+      item.classList.add('selected');
+      showPickerError('');
+    });
+    item.addEventListener('dblclick', () => loadPickerDir(entry.path));
+    folderPickerList.appendChild(item);
+  }
+}
+
+async function loadPickerDir(dirPath) {
+  showPickerError('');
+  const res = await window.desktop.listDir(dirPath || '');
   if (!res || !res.ok) {
-    showToast(res?.error || 'Could not change folder');
+    showPickerError(res?.error || 'Could not open this folder');
     return;
   }
+  renderPickerDir(res);
+}
+
+async function openFolderPicker() {
+  if (!folderPicker) return;
+  folderPicker.classList.remove('hidden');
+  showPickerError('');
+  if (folderPickerNewName) folderPickerNewName.value = '';
+  await loadPickerDir(currentState?.receiveDir || '');
+}
+
+function closeFolderPicker() {
+  folderPicker?.classList.add('hidden');
+}
+
+async function confirmFolderPicker() {
+  const res = await window.desktop.setFolderPath(pickerSelectedPath);
+  if (!res || !res.ok) {
+    showPickerError(res?.error || 'Could not change folder');
+    return;
+  }
+  closeFolderPicker();
   if (res.state) render(res.state);
   showToast('Backup folder changed');
 }
 
-async function setBackupFolderFromInput() {
-  const value = (folderPathInput?.value || '').trim();
-  if (!value) {
-    showToast('Enter a folder path first');
+async function createFolderFromPicker() {
+  const name = (folderPickerNewName?.value || '').trim();
+  if (!name) {
+    showPickerError('Enter a folder name first');
     return;
   }
-  const res = await window.desktop.setFolderPath(value);
+  const res = await window.desktop.createFolder(pickerCurrentPath, name);
   if (!res || !res.ok) {
-    showToast(res?.error || 'Could not change folder');
+    showPickerError(res?.error || 'Folder could not be created');
     return;
   }
-  if (res.state) render(res.state);
-  showToast('Backup folder changed');
+  if (folderPickerNewName) folderPickerNewName.value = '';
+  await loadPickerDir(res.path);
 }
 
-document.getElementById('settingsOpenFolderIconBtn').addEventListener('click', openBackupFolder);
-document.getElementById('openFolderIconBtn').addEventListener('click', openBackupFolder);
-document.getElementById('folderPathBtn').addEventListener('click', chooseBackupFolder);
-document.getElementById('settingsFolderPathBtn').addEventListener('click', chooseBackupFolder);
-setFolderBtn?.addEventListener('click', setBackupFolderFromInput);
-folderPathInput?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') setBackupFolderFromInput();
+document.getElementById('settingsOpenFolderIconBtn').addEventListener('click', openFolderPicker);
+document.getElementById('openFolderIconBtn').addEventListener('click', openFolderPicker);
+document.getElementById('folderPathBtn').addEventListener('click', openFolderPicker);
+document.getElementById('settingsFolderPathBtn').addEventListener('click', openFolderPicker);
+document.getElementById('folderPickerCloseBtn')?.addEventListener('click', closeFolderPicker);
+document.getElementById('folderPickerCancelBtn')?.addEventListener('click', closeFolderPicker);
+document.getElementById('folderPickerSelectBtn')?.addEventListener('click', confirmFolderPicker);
+document.getElementById('folderPickerCreateBtn')?.addEventListener('click', createFolderFromPicker);
+folderPickerNewName?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') createFolderFromPicker();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && folderPicker && !folderPicker.classList.contains('hidden')) closeFolderPicker();
 });
 
 switchAddressBtn.addEventListener('click', () => {

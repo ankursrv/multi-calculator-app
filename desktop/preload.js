@@ -13,9 +13,9 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('update-status', listener);
     return () => ipcRenderer.removeListener('update-status', listener);
   },
-  openFolder: () => ipcRenderer.invoke('open-folder'),
   openDeviceFolder: (deviceName) => ipcRenderer.invoke('open-device-folder', deviceName),
-  chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  listDir: (dirPath) => ipcRenderer.invoke('list-dir', dirPath),
+  createFolder: (parentPath, name) => ipcRenderer.invoke('create-folder', parentPath, name),
   setFolderPath: (folderPath) => ipcRenderer.invoke('set-folder-path', folderPath),
   regenerateCode: () => ipcRenderer.invoke('regenerate-code'),
   setWatermark: (enabled) => ipcRenderer.invoke('set-watermark', enabled),

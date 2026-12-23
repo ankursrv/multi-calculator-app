@@ -141,6 +141,19 @@ function sendState(state) {
 // switch the server root first and persist config only after that succeeds,
 // so a failure cannot leave config and the running server pointing at
 // different folders until the next restart.
+function listDrives() {
+  const drives = [];
+  for (let code = 65; code <= 90; code++) {
+    const root = `${String.fromCharCode(code)}:\\`;
+    try {
+      if (fs.existsSync(root)) drives.push({ label: root.slice(0, 2), path: root });
+    } catch {
+      // unreadable drive letter: skip it
+    }
+  }
+  return drives;
+}
+
 async function applyReceiveDir(nextDir) {
   const raw = String(nextDir || '').trim();
   if (!raw) throw new Error('Folder path is required.');
@@ -396,27 +409,56 @@ if (!gotLock) {
       return { ok: !err, error: err || '' };
     });
 
-    ipcMain.handle('choose-folder', async () => {
-      if (!backupServer) return { ok: false, error: 'Server is not ready.' };
-      const res = await dialog.showOpenDialog(mainWindow, {
-        title: 'Choose backup folder',
-        defaultPath: config?.receiveDir || defaultReceiveDir(),
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      if (res.canceled || !res.filePaths || !res.filePaths[0]) {
-        return { ok: false, canceled: true, state: enrichState(backupServer.getState()) };
-      }
+    // In-app folder picker data: the native Windows folder dialog proved
+    // unreliable here (it can return canceled after a selection, and its
+    // Select button is easy to miss), so the renderer shows its own picker
+    // fed by these handlers and confirms via set-folder-path below.
+    ipcMain.handle('list-dir', async (_event, dirPath) => {
+      const drives = listDrives();
       try {
-        const state = await applyReceiveDir(res.filePaths[0]);
-        return { ok: true, state: enrichState(state) };
+        const target = path.resolve(String(dirPath || '').trim() || config?.receiveDir || defaultReceiveDir());
+        let names;
+        try {
+          names = await fs.promises.readdir(target);
+        } catch (err) {
+          return { ok: false, error: `Could not open this folder (${err?.code || err?.message || 'error'}).`, drives, path: target };
+        }
+        const entries = [];
+        for (const name of names) {
+          if (name.startsWith('.')) continue;
+          const full = path.join(target, name);
+          try {
+            const st = await fs.promises.stat(full);
+            if (st.isDirectory()) entries.push({ name, path: full });
+          } catch {
+            // vanished/unreadable entry: skip it
+          }
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        const parent = path.dirname(target);
+        return { ok: true, path: target, parent: parent !== target ? parent : null, drives, entries };
       } catch (err) {
-        return { ok: false, error: err?.message || 'Folder could not be changed.' };
+        return { ok: false, error: err?.message || 'Could not open this folder.', drives };
       }
     });
 
-    // Typed-path fallback: the native folder dialog can return canceled
-    // even after a selection on some Windows setups, so let the user type
-    // or paste a full path (e.g. F:\PC Cloud Backup) and apply it directly.
+    ipcMain.handle('create-folder', async (_event, parentPath, nameRaw) => {
+      try {
+        const name = String(nameRaw || '').trim();
+        if (!name || name === '.' || name === '..' || /[\\/]/.test(name) || /[<>:"|?*]/.test(name)) {
+          return { ok: false, error: 'Enter a valid folder name without / or \\.' };
+        }
+        const base = path.resolve(String(parentPath || '').trim() || config?.receiveDir || defaultReceiveDir());
+        const dir = path.join(base, name);
+        await fs.promises.mkdir(dir);
+        return { ok: true, path: dir };
+      } catch (err) {
+        return { ok: false, error: err?.code === 'EEXIST' ? 'This folder already exists here.' : err?.message || 'Folder could not be created.' };
+      }
+    });
+
+    // Picker confirmation: apply the selected folder (server switch first,
+    // config persisted only on success — see applyReceiveDir).
     ipcMain.handle('set-folder-path', async (_event, folderPath) => {
       if (!backupServer) return { ok: false, error: 'Server is not ready.' };
       try {
