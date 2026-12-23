@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('desktop', {
   openFolder: () => ipcRenderer.invoke('open-folder'),
   openDeviceFolder: (deviceName) => ipcRenderer.invoke('open-device-folder', deviceName),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  setFolderPath: (folderPath) => ipcRenderer.invoke('set-folder-path', folderPath),
   regenerateCode: () => ipcRenderer.invoke('regenerate-code'),
   setWatermark: (enabled) => ipcRenderer.invoke('set-watermark', enabled),
   setAutoStart: (enabled) => ipcRenderer.invoke('set-auto-start', enabled),
@@ -24,6 +25,8 @@ contextBridge.exposeInMainWorld('desktop', {
   openFile: (relPath) => ipcRenderer.invoke('open-file', relPath),
   showInFolder: (relPath) => ipcRenderer.invoke('show-in-folder', relPath),
   checkUpdates: () => ipcRenderer.invoke('check-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('download-update'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
   allowFirewall: () => ipcRenderer.invoke('allow-firewall'),
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
 });

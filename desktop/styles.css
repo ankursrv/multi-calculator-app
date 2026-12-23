@@ -731,6 +731,23 @@ h3 {
   word-break: break-all;
 }
 
+.folder-input-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.folder-input-row .search-input {
+  flex: 1;
+  min-width: 0;
+  font-family: Consolas, monospace;
+}
+
+.folder-input-hint {
+  margin-top: 6px;
+}
+
 .folder-badge-btn {
   cursor: pointer;
   width: 40px;

@@ -6,6 +6,8 @@ const copyCodeBtn = document.getElementById('copyCodeBtn');
 const otpDigits = document.getElementById('otpDigits');
 const folderPath = document.getElementById('folderPath');
 const settingsFolderPath = document.getElementById('settingsFolderPath');
+const folderPathInput = document.getElementById('folderPathInput');
+const setFolderBtn = document.getElementById('setFolderBtn');
 const fileCount = document.getElementById('fileCount');
 const totalSize = document.getElementById('totalSize');
 const lastBackup = document.getElementById('lastBackup');
@@ -53,6 +55,7 @@ const categoryBreakdown = document.getElementById('categoryBreakdown');
 const autoStartToggle = document.getElementById('autoStartToggle');
 const watermarkToggle = document.getElementById('watermarkToggle');
 const updateStatusText = document.getElementById('updateStatusText');
+const checkUpdatesBtn = document.getElementById('checkUpdatesBtn');
 
 let currentState = null;
 let driveCategory = 'all';
@@ -61,6 +64,8 @@ let addressIndex = 0;
 let toastTimer = null;
 let lastQrKey = '';
 let lastDriveSig = '';
+let checkButtonAction = 'check';
+let latestBtnTimer = null;
 
 function formatSize(bytes) {
   const n = Number(bytes) || 0;
@@ -385,12 +390,55 @@ async function refreshDrive() {
   });
 }
 
+function setCheckUpdatesBtn(label, disabled, action) {
+  if (!checkUpdatesBtn) return;
+  if (label) checkUpdatesBtn.textContent = label;
+  checkUpdatesBtn.disabled = !!disabled;
+  checkButtonAction = action || 'check';
+}
+
 function renderUpdateStatus(status) {
   if (!status || !status.message) {
     updateStatusText.textContent = `Current version ${currentState?.version || '-'}`;
+    if (checkButtonAction !== 'download' && checkButtonAction !== 'install') {
+      setCheckUpdatesBtn('Check for Updates', false, 'check');
+    }
     return;
   }
   updateStatusText.textContent = status.message;
+  // The button itself is the update control: its label/disabled/action
+  // always mirrors the updater state, so no manual release download is
+  // ever needed.
+  switch (status.status) {
+    case 'checking':
+      setCheckUpdatesBtn('Checking...', true, 'check');
+      break;
+    case 'available':
+      setCheckUpdatesBtn(status.version ? `Download Update v${status.version}` : 'Download Update', false, 'download');
+      break;
+    case 'downloading':
+      setCheckUpdatesBtn(`Downloading... ${Math.round(Number(status.percent) || 0)}%`, true, 'download');
+      break;
+    case 'downloaded':
+    case 'ready':
+      setCheckUpdatesBtn('Restart & Install Update', false, 'install');
+      break;
+    case 'installing':
+      setCheckUpdatesBtn('Installing...', true, 'install');
+      break;
+    case 'latest':
+      setCheckUpdatesBtn('Already Up to Date', true, 'check');
+      if (!latestBtnTimer) {
+        latestBtnTimer = setTimeout(() => {
+          latestBtnTimer = null;
+          if (checkButtonAction === 'check') setCheckUpdatesBtn('Check for Updates', false, 'check');
+        }, 4000);
+      }
+      break;
+    default:
+      setCheckUpdatesBtn('Check for Updates', false, 'check');
+      break;
+  }
 }
 
 function render(state) {
@@ -416,6 +464,9 @@ function render(state) {
   renderPairCodeDigits(currentState.pairCode);
   folderPath.textContent = currentState.receiveDir || '-';
   settingsFolderPath.textContent = currentState.receiveDir || '-';
+  if (folderPathInput && document.activeElement !== folderPathInput) {
+    folderPathInput.value = currentState.receiveDir || '';
+  }
   serverVersion.textContent = currentState.version ? `Version ${currentState.version}` : '';
   autoStartToggle.checked = !!currentState.autoStart;
   watermarkToggle.checked = !!currentState.watermarkEnabled;
@@ -475,7 +526,25 @@ async function openBackupFolder() {
 
 async function chooseBackupFolder() {
   const res = await window.desktop.chooseFolder();
-  if (res && res.canceled) return;
+  if (res && res.canceled) {
+    showToast('No folder selected');
+    return;
+  }
+  if (!res || !res.ok) {
+    showToast(res?.error || 'Could not change folder');
+    return;
+  }
+  if (res.state) render(res.state);
+  showToast('Backup folder changed');
+}
+
+async function setBackupFolderFromInput() {
+  const value = (folderPathInput?.value || '').trim();
+  if (!value) {
+    showToast('Enter a folder path first');
+    return;
+  }
+  const res = await window.desktop.setFolderPath(value);
   if (!res || !res.ok) {
     showToast(res?.error || 'Could not change folder');
     return;
@@ -488,6 +557,10 @@ document.getElementById('settingsOpenFolderIconBtn').addEventListener('click', o
 document.getElementById('openFolderIconBtn').addEventListener('click', openBackupFolder);
 document.getElementById('folderPathBtn').addEventListener('click', chooseBackupFolder);
 document.getElementById('settingsFolderPathBtn').addEventListener('click', chooseBackupFolder);
+setFolderBtn?.addEventListener('click', setBackupFolderFromInput);
+folderPathInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') setBackupFolderFromInput();
+});
 
 switchAddressBtn.addEventListener('click', () => {
   const addrs = currentState?.addresses || [];
@@ -550,9 +623,32 @@ document.getElementById('firewallBtn').addEventListener('click', async () => {
   showToast(res?.ok ? 'Windows Firewall rule added' : (res?.error || 'Could not update firewall'));
 });
 
-document.getElementById('checkUpdatesBtn').addEventListener('click', async () => {
+checkUpdatesBtn?.addEventListener('click', async () => {
+  if (checkButtonAction === 'download') {
+    setCheckUpdatesBtn('Downloading... 0%', true, 'download');
+    const res = await window.desktop.downloadUpdate();
+    if (res && !res.ok) {
+      showToast(res.error || res.message || 'Update download failed');
+      if (res) renderUpdateStatus(currentState?.updateStatus);
+    }
+    return;
+  }
+  if (checkButtonAction === 'install') {
+    setCheckUpdatesBtn('Installing...', true, 'install');
+    const res = await window.desktop.installUpdate();
+    if (res && !res.ok) {
+      showToast(res.error || res.message || 'Update could not be installed');
+      setCheckUpdatesBtn('Restart & Install Update', false, 'install');
+    }
+    return;
+  }
+  setCheckUpdatesBtn('Checking...', true, 'check');
   const res = await window.desktop.checkUpdates();
-  if (res && !res.ok && res.message) showToast(res.message);
+  if (res && !res.ok) {
+    showToast(res.error || res.message || 'Could not check for updates');
+    setCheckUpdatesBtn('Check for Updates', false, 'check');
+  }
+  // available / latest / downloaded states arrive via renderUpdateStatus.
 });
 
 window.desktop.getState().then(render);

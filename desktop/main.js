@@ -15,7 +15,7 @@ let tray = null;
 let isQuitting = false;
 let trayHintShown = false;
 let updateTimer = null;
-let updatePromptShown = false;
+let updateDownloadInFlight = false;
 let lastUpdateStatus = { status: 'idle', message: '' };
 
 function configPath() {
@@ -137,7 +137,33 @@ function sendState(state) {
   }
 }
 
+// Single path for changing the backup folder (folder dialog or typed path):
+// switch the server root first and persist config only after that succeeds,
+// so a failure cannot leave config and the running server pointing at
+// different folders until the next restart.
+async function applyReceiveDir(nextDir) {
+  const raw = String(nextDir || '').trim();
+  if (!raw) throw new Error('Folder path is required.');
+  if (!path.isAbsolute(raw)) throw new Error('Enter a full path like F:\\PC Cloud Backup.');
+  const resolved = path.resolve(raw);
+  if (resolved === path.parse(resolved).root) {
+    // A whole drive as the backup root would make the index rebuild scan
+    // (and the library list) every file on that drive.
+    throw new Error('Please choose a folder inside the drive, not the drive root.');
+  }
+  const state = await backupServer.setReceiveDir(resolved);
+  config.receiveDir = resolved;
+  saveConfig(config);
+  sendState(state);
+  return state;
+}
+
 function sendUpdateStatus(next) {
+  // A downloaded update waiting for the Restart & Install button must not
+  // be overwritten by a later background check reporting latest/available.
+  if (lastUpdateStatus?.status === 'downloaded' && ['checking', 'available', 'latest'].includes(next?.status)) {
+    return;
+  }
   lastUpdateStatus = next;
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('update-status', next);
@@ -200,46 +226,30 @@ function createTray() {
   tray.on('double-click', showMainWindow);
 }
 
-function promptToInstallUpdate() {
-  if (updatePromptShown) return;
-  updatePromptShown = true;
-  showMainWindow();
-  const options = {
-    type: 'info',
-    title: 'PC Cloud Backup update',
-    message: 'A new version is ready to install.',
-    detail: 'Restart PC Cloud Backup now to install the update. If you choose Later, it installs when you quit the app.',
-    buttons: ['Restart and install', 'Later'],
-    defaultId: 0,
-    cancelId: 1,
-  };
-  const target = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-  const shown = target ? dialog.showMessageBox(target, options) : dialog.showMessageBox(options);
-  shown
-    .then((res) => {
-      if (res && res.response === 0) {
-        isQuitting = true;
-        autoUpdater.quitAndInstall();
-      }
-    })
-    .catch(() => {});
-}
-
 function setupAutoUpdater() {
   if (!app.isPackaged) {
     sendUpdateStatus({ status: 'dev', message: 'Updates run in packaged installer builds.' });
     return;
   }
-  autoUpdater.autoDownload = true;
+  // Button-driven flow: checking only reports availability; the
+  // "Check for Updates" button in Settings downloads on demand and then
+  // turns into "Restart & Install Update". A downloaded update still
+  // installs on quit as a safety net if the button is never clicked.
+  autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('checking-for-update', () => {
     sendUpdateStatus({ status: 'checking', message: 'Checking for updates...' });
   });
   autoUpdater.on('update-available', (info) => {
-    sendUpdateStatus({ status: 'available', message: `Downloading v${info?.version || ''}...` });
+    const version = info?.version || '';
+    sendUpdateStatus({
+      status: 'available',
+      version,
+      message: version ? `Update v${version} is available.` : 'Update is available.',
+    });
   });
   autoUpdater.on('update-not-available', () => {
-    sendUpdateStatus({ status: 'latest', message: 'You are on the latest version.' });
+    sendUpdateStatus({ status: 'latest', message: `You're on the latest version (v${app.getVersion()}).` });
   });
   autoUpdater.on('download-progress', (p) => {
     const pct = Math.round(Number(p?.percent) || 0);
@@ -247,11 +257,16 @@ function setupAutoUpdater() {
   });
   autoUpdater.on('error', (err) => {
     console.error('Auto update error:', err?.message || err);
+    updateDownloadInFlight = false;
     sendUpdateStatus({ status: 'error', message: 'Could not check for updates right now.' });
   });
-  autoUpdater.on('update-downloaded', () => {
-    sendUpdateStatus({ status: 'ready', message: 'Update downloaded. Restart to install.' });
-    promptToInstallUpdate();
+  autoUpdater.on('update-downloaded', (info) => {
+    updateDownloadInFlight = false;
+    sendUpdateStatus({
+      status: 'downloaded',
+      version: info?.version || lastUpdateStatus?.version || '',
+      message: 'Update downloaded. Click Restart & Install Update to finish.',
+    });
   });
 
   const check = () => {
@@ -392,10 +407,20 @@ if (!gotLock) {
         return { ok: false, canceled: true, state: enrichState(backupServer.getState()) };
       }
       try {
-        config.receiveDir = res.filePaths[0];
-        saveConfig(config);
-        const state = await backupServer.setReceiveDir(config.receiveDir);
-        sendState(state);
+        const state = await applyReceiveDir(res.filePaths[0]);
+        return { ok: true, state: enrichState(state) };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Folder could not be changed.' };
+      }
+    });
+
+    // Typed-path fallback: the native folder dialog can return canceled
+    // even after a selection on some Windows setups, so let the user type
+    // or paste a full path (e.g. F:\PC Cloud Backup) and apply it directly.
+    ipcMain.handle('set-folder-path', async (_event, folderPath) => {
+      if (!backupServer) return { ok: false, error: 'Server is not ready.' };
+      try {
+        const state = await applyReceiveDir(folderPath);
         return { ok: true, state: enrichState(state) };
       } catch (err) {
         return { ok: false, error: err?.message || 'Folder could not be changed.' };
@@ -469,14 +494,80 @@ if (!gotLock) {
 
     ipcMain.handle('check-updates', async () => {
       if (!app.isPackaged) {
-        return { ok: false, message: 'Auto-update runs in the installed Windows app.' };
+        return { ok: false, error: 'Auto-update runs in the installed Windows app.' };
+      }
+      if (lastUpdateStatus?.status === 'downloaded') {
+        return { ok: true, available: true, downloaded: true, version: lastUpdateStatus.version || '' };
+      }
+      if (updateDownloadInFlight || lastUpdateStatus?.status === 'downloading') {
+        return { ok: false, error: 'Update is already downloading.' };
       }
       try {
-        await autoUpdater.checkForUpdates();
-        return { ok: true };
+        const result = await autoUpdater.checkForUpdates();
+        const version = result?.updateInfo?.version || '';
+        if (result?.isUpdateAvailable) {
+          // The update-available event normally sets this status already;
+          // set it here too so the button state is correct even if the
+          // event raced with this reply.
+          sendUpdateStatus({
+            status: 'available',
+            version,
+            message: version ? `Update v${version} is available.` : 'Update is available.',
+          });
+          return { ok: true, available: true, version };
+        }
+        sendUpdateStatus({ status: 'latest', message: `You're on the latest version (v${app.getVersion()}).` });
+        return { ok: true, available: false };
       } catch (err) {
-        return { ok: false, message: err?.message || 'Update check failed.' };
+        return { ok: false, error: err?.message || 'Update check failed.' };
       }
+    });
+
+    ipcMain.handle('download-update', async () => {
+      if (!app.isPackaged) {
+        return { ok: false, error: 'Auto-update runs in the installed Windows app.' };
+      }
+      if (lastUpdateStatus?.status === 'downloaded') {
+        return { ok: true, downloaded: true, version: lastUpdateStatus.version || '' };
+      }
+      if (updateDownloadInFlight) {
+        return { ok: false, error: 'Update is already downloading.' };
+      }
+      updateDownloadInFlight = true;
+      sendUpdateStatus({
+        status: 'downloading',
+        version: lastUpdateStatus?.version || '',
+        message: 'Downloading update (0%)...',
+        percent: 0,
+      });
+      try {
+        await autoUpdater.downloadUpdate();
+        updateDownloadInFlight = false;
+        return { ok: true, downloaded: lastUpdateStatus?.status === 'downloaded', version: lastUpdateStatus?.version || '' };
+      } catch (err) {
+        updateDownloadInFlight = false;
+        sendUpdateStatus({ status: 'error', message: 'Update download failed. Please try again.' });
+        return { ok: false, error: err?.message || 'Update download failed.' };
+      }
+    });
+
+    ipcMain.handle('install-update', async () => {
+      if (!app.isPackaged) {
+        return { ok: false, error: 'Auto-update runs in the installed Windows app.' };
+      }
+      if (lastUpdateStatus?.status !== 'downloaded') {
+        return { ok: false, error: 'No downloaded update is ready to install.' };
+      }
+      sendUpdateStatus({ status: 'installing', message: 'Installing update, the app will restart...' });
+      isQuitting = true;
+      setTimeout(() => {
+        try {
+          autoUpdater.quitAndInstall(false, true);
+        } catch {
+          app.quit();
+        }
+      }, 150);
+      return { ok: true };
     });
 
     ipcMain.handle('allow-firewall', async () => {
