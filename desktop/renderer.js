@@ -283,6 +283,7 @@ function driveSvgIcon(kind) {
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
     eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/>',
     folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    play: '<path d="M8 5v14l11-7z"/>',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -507,8 +508,22 @@ async function refreshDrive() {
       const r = await window.desktop.showInFolder(file.path);
       if (r && !r.ok) showToast(r.error || 'Could not open folder');
     });
+    let playBtn = null;
+    if (driveFileKind(file) === 'video') {
+      playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'drive-icon-btn';
+      playBtn.title = 'Play';
+      playBtn.setAttribute('aria-label', `Play ${file.name || 'file'}`);
+      playBtn.appendChild(driveSvgIcon('play'));
+      playBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openDrivePreview(idx);
+      });
+    }
     actions.appendChild(previewBtn);
     actions.appendChild(folderBtn);
+    if (playBtn) actions.appendChild(playBtn);
 
     const name = document.createElement('div');
     name.className = 'drive-name';
@@ -633,6 +648,7 @@ function renderDrivePreview() {
     };
     v.addEventListener('loadedmetadata', () => {
       settled = true;
+      try { v.play().catch(() => {}); } catch {}
     });
     v.addEventListener('error', () => {
       if (!settled) startTranscode();
