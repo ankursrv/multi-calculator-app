@@ -307,7 +307,6 @@ function driveThumbEl(file) {
     const img = document.createElement('img');
     img.src = file.url;
     img.alt = file.name || '';
-    img.loading = 'lazy';
     img.addEventListener('error', fallback);
     box.appendChild(img);
   } else if (kind === 'video') {
@@ -320,7 +319,6 @@ function driveThumbEl(file) {
           const img = document.createElement('img');
           img.src = res.url;
           img.alt = file.name || '';
-          img.loading = 'lazy';
           img.addEventListener('error', fallback);
           box.appendChild(img);
         }
@@ -659,7 +657,7 @@ function renderDrivePreview() {
     wrap.appendChild(driveSvgIcon(kind));
     const hint = document.createElement('p');
     hint.className = 'muted';
-    hint.textContent = 'No preview for this file type here. Use Open to view it.';
+    hint.textContent = 'No preview for this file type here. Use the folder icon on the card to open it.';
     wrap.appendChild(hint);
     media.appendChild(wrap);
   }
