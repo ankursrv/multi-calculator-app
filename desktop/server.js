@@ -148,6 +148,57 @@ function readIndexData(target) {
   }
 }
 
+// Normal app layout is <device>/<category>/<sub>/<name>. Files found at
+// shallower depths (e.g. the user selects a PC folder that already contains
+// flat files) must not promote a folder or file NAME into device/category —
+// that made every such file its own "category" chip in Storage. Derive
+// device/category/sub from path depth instead of blindly taking segments.
+function indexEntryFromPath(entry) {
+  const rel = String(entry?.path || entry?.name || '').split('/').filter(Boolean);
+  const name = entry?.name || rel[rel.length - 1] || '';
+  let device = entry?.device || 'Phone';
+  let category = entry?.category || 'other';
+  let sub = entry?.sub || 'Phone';
+  if (rel.length >= 4) {
+    device = rel[0];
+    category = rel[1];
+    sub = rel[2];
+  } else if (rel.length === 3) {
+    device = rel[0];
+    category = rel[1];
+    sub = 'Phone';
+  } else if (rel.length === 2) {
+    device = 'Phone';
+    category = 'other';
+    sub = rel[0];
+  } else if (rel.length === 1) {
+    device = 'Phone';
+    category = 'other';
+    sub = 'Phone';
+  }
+  if (!device || device === name) device = 'Phone';
+  if (!category || category === name) category = 'other';
+  return { ...entry, name, device, category, sub };
+}
+
+function sanitizeLoadedIndex(data) {
+  if (!data || typeof data !== 'object') return { files: {}, recent: [] };
+  const keep = (entry) => {
+    const name = String(entry?.name || '');
+    const p = String(entry?.path || '');
+    if (!name || name.startsWith('.')) return false;
+    if (p.split('/').some((seg) => seg.startsWith('.'))) return false;
+    return true;
+  };
+  const files = {};
+  for (const [key, entry] of Object.entries(data.files || {})) {
+    if (!keep(entry)) continue;
+    files[key] = indexEntryFromPath(entry);
+  }
+  const recent = (Array.isArray(data.recent) ? data.recent : []).filter(keep).map(indexEntryFromPath);
+  return { files, recent };
+}
+
 function rebuildIndexFromDisk(receiveDir) {
   const files = {};
   const stack = [receiveDir];
@@ -162,10 +213,12 @@ function rebuildIndexFromDisk(receiveDir) {
     for (const entry of entries) {
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        // Deleted files inside .Trash must never be resurrected into the library.
-        if (current === receiveDir && entry.name === '.Trash') continue;
+        // Hidden/trash folders (incl. .Trash at any depth) must never be
+        // resurrected into the library by a disk rebuild.
+        if (entry.name.startsWith('.')) continue;
         stack.push(full);
       } else if (entry.isFile()) {
+        if (entry.name.startsWith('.') || entry.name === INDEX_NAME) continue;
         let stat;
         try {
           stat = fs.statSync(full);
@@ -175,7 +228,7 @@ function rebuildIndexFromDisk(receiveDir) {
         const rel = path.relative(receiveDir, full).split(path.sep).join('/');
         const parts = rel.split('/');
         const modified = Math.round(stat.mtimeMs) || 0;
-        files[rel] = {
+        files[rel] = indexEntryFromPath({
           path: rel,
           name: parts[parts.length - 1],
           device: parts[0] || 'Phone',
@@ -185,7 +238,7 @@ function rebuildIndexFromDisk(receiveDir) {
           originalSize: stat.size,
           modified,
           savedAt: modified,
-        };
+        });
       }
     }
   }
@@ -196,22 +249,23 @@ function rebuildIndexFromDisk(receiveDir) {
 function loadIndex(receiveDir, metaDir) {
   const target = indexFileForRoot(metaDir, receiveDir);
   const main = readIndexData(target);
-  if (main) return main;
+  if (main) return sanitizeLoadedIndex(main);
   // Main index missing/corrupt: fall back to the .bak copy refreshed on save.
   const backup = readIndexData(`${target}.bak`);
-  if (backup) return backup;
+  if (backup) return sanitizeLoadedIndex(backup);
   // Migrate legacy backup-index.json out of the user's visible backup folder if present.
   const legacy = path.join(receiveDir, INDEX_NAME);
   const legacyData = readIndexData(legacy);
   if (legacyData) {
+    const cleanedLegacy = sanitizeLoadedIndex(legacyData);
     try {
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, JSON.stringify(legacyData, null, 2), 'utf8');
+      fs.writeFileSync(target, JSON.stringify(cleanedLegacy, null, 2), 'utf8');
       fs.rmSync(legacy, { force: true });
     } catch {
       // Migration write failing must not lose the data we just read.
     }
-    return legacyData;
+    return cleanedLegacy;
   }
   // Last resort: rebuild from the files actually on disk so a lost index
   // does not make an existing backup library invisible.
