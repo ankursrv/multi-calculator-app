@@ -34,7 +34,10 @@ const devicesEmpty = document.getElementById('devicesEmpty');
 const devicesCount = document.getElementById('devicesCount');
 
 const driveSearch = document.getElementById('driveSearch');
-const driveDevices = document.getElementById('driveDevices');
+const driveDeviceDropdown = document.getElementById('driveDeviceDropdown');
+const driveDeviceBtn = document.getElementById('driveDeviceBtn');
+const driveDeviceBtnLabel = document.getElementById('driveDeviceBtnLabel');
+const driveDevicePanel = document.getElementById('driveDevicePanel');
 const driveCats = document.getElementById('driveCats');
 const driveSummary = document.getElementById('driveSummary');
 const driveList = document.getElementById('driveList');
@@ -59,7 +62,7 @@ const checkUpdatesBtn = document.getElementById('checkUpdatesBtn');
 
 let currentState = null;
 let driveCategory = 'all';
-let driveDevice = '';
+let driveDeviceSelection = [];
 let currentDriveFiles = [];
 let currentPreviewIndex = 0;
 let addressIndex = 0;
@@ -230,27 +233,59 @@ function renderStorage(state) {
   });
 }
 
-function renderDriveDevicePills(devices) {
-  driveDevices.textContent = '';
+function renderDriveDeviceDropdown(devices) {
   const list = Array.isArray(devices) ? devices : [];
+  driveDeviceSelection = driveDeviceSelection.filter((d) => list.includes(d));
   if (list.length <= 1) {
-    driveDevices.classList.add('hidden');
-    if (driveDevice && !list.includes(driveDevice)) driveDevice = '';
+    driveDeviceDropdown.classList.add('hidden');
+    driveDevicePanel.classList.add('hidden');
+    driveDeviceBtn.setAttribute('aria-expanded', 'false');
     return;
   }
-  driveDevices.classList.remove('hidden');
-  const options = [{ id: '', label: 'All Phones' }, ...list.map((d) => ({ id: d, label: d }))];
-  options.forEach((opt) => {
-    const btn = document.createElement('button');
-    btn.className = `cat-pill${driveDevice === opt.id ? ' active' : ''}`;
-    btn.textContent = opt.label;
-    btn.addEventListener('click', () => {
-      driveDevice = opt.id;
+  driveDeviceDropdown.classList.remove('hidden');
+  const count = driveDeviceSelection.length;
+  driveDeviceBtnLabel.textContent = count === 0 ? 'All devices' : count === 1 ? driveDeviceSelection[0] : `${count} devices`;
+  driveDeviceBtn.title = count === 1 ? driveDeviceSelection[0] : count > 1 ? driveDeviceSelection.join(', ') : 'All devices';
+  driveDevicePanel.textContent = '';
+  list.forEach((device) => {
+    const selected = driveDeviceSelection.includes(device);
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `drive-device-item${selected ? ' selected' : ''}`;
+    item.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    const box = document.createElement('span');
+    box.className = 'drive-device-box';
+    const name = document.createElement('span');
+    name.className = 'drive-device-name';
+    name.textContent = device;
+    item.appendChild(box);
+    item.appendChild(name);
+    item.addEventListener('click', () => {
+      driveDeviceSelection = selected
+        ? driveDeviceSelection.filter((d) => d !== device)
+        : [...driveDeviceSelection, device];
       refreshDrive();
     });
-    driveDevices.appendChild(btn);
+    driveDevicePanel.appendChild(item);
   });
 }
+
+function setDriveDevicePanelOpen(open) {
+  driveDevicePanel.classList.toggle('hidden', !open);
+  driveDeviceBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+driveDeviceBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setDriveDevicePanelOpen(driveDevicePanel.classList.contains('hidden'));
+});
+document.addEventListener('click', (e) => {
+  if (driveDevicePanel.classList.contains('hidden')) return;
+  if (!driveDeviceDropdown.contains(e.target)) setDriveDevicePanelOpen(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !driveDevicePanel.classList.contains('hidden')) setDriveDevicePanelOpen(false);
+});
 
 const DRIVE_IMG_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']);
 const DRIVE_VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.3gp']);
@@ -322,6 +357,7 @@ function driveThumbEl(file) {
           img.alt = file.name || '';
           img.addEventListener('error', fallback);
           box.appendChild(img);
+          if (box._playBtn) box.appendChild(box._playBtn);
         }
       })
       .catch(() => {});
@@ -383,89 +419,15 @@ async function renderPdfThumb(file, box) {
   box.appendChild(img);
 }
 
-async function renderPdfPopup(file, media) {
-  media.innerHTML = '';
-  const hint = document.createElement('p');
-  hint.className = 'muted';
-  hint.textContent = 'Loading PDF...';
-  media.appendChild(hint);
-  try {
-    const doc = await loadPdfDoc(file);
-    if (currentDriveFiles[currentPreviewIndex] !== file) return;
-    let pageNum = 1;
-    const wrap = document.createElement('div');
-    wrap.className = 'drive-pdf-wrap';
-    const bar = document.createElement('div');
-    bar.className = 'drive-pdf-bar';
-    const prev = document.createElement('button');
-    prev.type = 'button';
-    prev.className = 'btn small';
-    prev.textContent = '‹ Page';
-    const label = document.createElement('span');
-    label.className = 'muted';
-    const next = document.createElement('button');
-    next.type = 'button';
-    next.className = 'btn small';
-    next.textContent = 'Page ›';
-    bar.appendChild(prev);
-    bar.appendChild(label);
-    bar.appendChild(next);
-    const scroller = document.createElement('div');
-    scroller.className = 'drive-pdf-scroll';
-    wrap.appendChild(bar);
-    wrap.appendChild(scroller);
-    media.innerHTML = '';
-    media.appendChild(wrap);
-    const draw = async () => {
-      const page = await doc.getPage(pageNum);
-      if (currentDriveFiles[currentPreviewIndex] !== file) return;
-      const viewport = page.getViewport({ scale: 2 });
-      const canvas = document.createElement('canvas');
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-      if (currentDriveFiles[currentPreviewIndex] !== file) return;
-      scroller.innerHTML = '';
-      scroller.appendChild(canvas);
-      label.textContent = `Page ${pageNum} / ${doc.numPages}`;
-      prev.disabled = pageNum <= 1;
-      next.disabled = pageNum >= doc.numPages;
-    };
-    prev.addEventListener('click', () => {
-      if (pageNum > 1) {
-        pageNum--;
-        draw().catch(() => {});
-      }
-    });
-    next.addEventListener('click', () => {
-      if (pageNum < doc.numPages) {
-        pageNum++;
-        draw().catch(() => {});
-      }
-    });
-    await draw();
-  } catch {
-    if (currentDriveFiles[currentPreviewIndex] !== file) return;
-    media.innerHTML = '';
-    const wrap = document.createElement('div');
-    wrap.className = 'drive-preview-audio';
-    wrap.appendChild(driveSvgIcon('pdf'));
-    const p = document.createElement('p');
-    p.className = 'muted';
-    p.textContent = 'No preview for this file type here. Use the folder icon on the card to open it.';
-    wrap.appendChild(p);
-    media.appendChild(wrap);
-  }
-}
 
 async function refreshDrive() {
   const res = await window.desktop.listFiles({
     q: driveSearch.value || '',
     category: driveCategory,
-    device: driveDevice,
+    device: driveDeviceSelection.length ? [...driveDeviceSelection] : '',
     limit: 200,
   });
-  renderDriveDevicePills(res?.devices || []);
+  renderDriveDeviceDropdown(res?.devices || []);
   const files = res?.files || [];
   currentDriveFiles = files;
   if (files.length === 0) {
@@ -508,22 +470,8 @@ async function refreshDrive() {
       const r = await window.desktop.showInFolder(file.path);
       if (r && !r.ok) showToast(r.error || 'Could not open folder');
     });
-    let playBtn = null;
-    if (driveFileKind(file) === 'video') {
-      playBtn = document.createElement('button');
-      playBtn.type = 'button';
-      playBtn.className = 'drive-icon-btn';
-      playBtn.title = 'Play';
-      playBtn.setAttribute('aria-label', `Play ${file.name || 'file'}`);
-      playBtn.appendChild(driveSvgIcon('play'));
-      playBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openDrivePreview(idx);
-      });
-    }
     actions.appendChild(previewBtn);
     actions.appendChild(folderBtn);
-    if (playBtn) actions.appendChild(playBtn);
 
     const name = document.createElement('div');
     name.className = 'drive-name';
@@ -535,7 +483,22 @@ async function refreshDrive() {
     meta.title = `${file.path || ''} · ${formatDate(file.savedAt)}`;
 
     card.appendChild(actions);
-    card.appendChild(driveThumbEl(file));
+    const thumbEl = driveThumbEl(file);
+    if (driveFileKind(file) === 'video') {
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'drive-play-btn';
+      playBtn.title = 'Play';
+      playBtn.setAttribute('aria-label', `Play ${file.name || 'file'}`);
+      playBtn.appendChild(driveSvgIcon('play'));
+      playBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openDrivePreview(idx);
+      });
+      thumbEl.appendChild(playBtn);
+      thumbEl._playBtn = playBtn;
+    }
+    card.appendChild(thumbEl);
     card.appendChild(name);
     card.appendChild(meta);
     card.addEventListener('click', () => openDrivePreview(idx));
@@ -665,8 +628,11 @@ function renderDrivePreview() {
     a.controls = true;
     wrap.appendChild(a);
     media.appendChild(wrap);
-  } else if (kind === 'pdf') {
-    renderPdfPopup(file, media);
+  } else if (kind === 'pdf' && file.url) {
+    const embed = document.createElement('embed');
+    embed.src = file.url;
+    embed.type = 'application/pdf';
+    media.appendChild(embed);
   } else {
     const wrap = document.createElement('div');
     wrap.className = 'drive-preview-audio';

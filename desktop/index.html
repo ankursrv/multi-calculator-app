@@ -274,16 +274,24 @@
             <button id="refreshDriveBtn" class="btn" type="button">Refresh</button>
           </div>
 
-          <div id="driveDevices" class="cat-pills hidden"></div>
-          <div id="driveCats" class="cat-pills">
-            <button class="cat-pill active" data-cat="all" type="button">All</button>
-            <button class="cat-pill" data-cat="photo" type="button">Photos</button>
-            <button class="cat-pill" data-cat="video" type="button">Videos</button>
-            <button class="cat-pill" data-cat="screenshot" type="button">Screenshots</button>
-            <button class="cat-pill" data-cat="whatsapp" type="button">WhatsApp</button>
-            <button class="cat-pill" data-cat="pdf" type="button">Documents</button>
-            <button class="cat-pill" data-cat="audio" type="button">Audio</button>
-            <button class="cat-pill" data-cat="archive" type="button">Zip / APK</button>
+          <div class="drive-cat-row">
+            <div id="driveCats" class="cat-pills">
+              <button class="cat-pill active" data-cat="all" type="button">All</button>
+              <button class="cat-pill" data-cat="photo" type="button">Photos</button>
+              <button class="cat-pill" data-cat="video" type="button">Videos</button>
+              <button class="cat-pill" data-cat="screenshot" type="button">Screenshots</button>
+              <button class="cat-pill" data-cat="whatsapp" type="button">WhatsApp</button>
+              <button class="cat-pill" data-cat="pdf" type="button">Documents</button>
+              <button class="cat-pill" data-cat="audio" type="button">Audio</button>
+              <button class="cat-pill" data-cat="archive" type="button">Zip / APK</button>
+            </div>
+            <div id="driveDeviceDropdown" class="drive-device-dropdown hidden">
+              <button id="driveDeviceBtn" class="drive-device-btn" type="button" aria-haspopup="true" aria-expanded="false">
+                <span id="driveDeviceBtnLabel" class="drive-device-btn-label">All devices</span>
+                <svg class="drive-device-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="driveDevicePanel" class="drive-device-panel hidden"></div>
+            </div>
           </div>
 
           <div id="driveEmpty" class="empty-well neu-inset hidden">No backed-up files match this filter.</div>

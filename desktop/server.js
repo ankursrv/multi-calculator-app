@@ -1514,8 +1514,10 @@ function createBackupServer({
     // Hide ghost entries whose files were deleted from disk outside the app.
     all = all.filter(entryExistsOnDisk);
     const deviceNames = Array.from(new Set(all.map((f) => f.device || 'Phone'))).sort();
-    if (device) {
-      all = all.filter((f) => (f.device || 'Phone') === device);
+    const deviceFilter = (Array.isArray(device) ? device : device ? [device] : []).map(String).filter(Boolean);
+    if (deviceFilter.length) {
+      const deviceSet = new Set(deviceFilter);
+      all = all.filter((f) => deviceSet.has(f.device || 'Phone'));
     }
     if (category && category !== 'all') {
       all = all.filter((f) => String(f.category || '').toLowerCase() === String(category).toLowerCase());

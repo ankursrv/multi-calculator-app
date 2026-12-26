@@ -880,6 +880,7 @@ h3 {
 }
 
 .drive-thumb {
+  position: relative;
   height: 104px;
   border-radius: 10px;
   overflow: hidden;
@@ -927,7 +928,7 @@ h3 {
   right: 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   opacity: 1;
   pointer-events: auto;
   transition: opacity 0.15s ease;
@@ -936,13 +937,13 @@ h3 {
 
 .drive-icon-btn {
   width: 32px;
-  height: 32px;
+  height: 24px;
   padding: 0;
-  border-radius: 10px;
-  background: var(--bg);
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  box-shadow: 2px 2px 5px var(--dark), -2px -2px 5px var(--light);
-  color: var(--text);
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -955,7 +956,46 @@ h3 {
 }
 
 .drive-icon-btn:hover {
-  color: var(--accent-dark);
+  color: var(--accent);
+}
+
+.drive-play-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.85);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 3;
+  animation: drive-play-pulse 1.6s ease-out infinite;
+}
+
+.drive-play-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  margin-left: 2px;
+}
+
+@keyframes drive-play-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 11px rgba(37, 99, 235, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+  }
 }
 
 .drive-preview {
@@ -1095,36 +1135,6 @@ h3 {
   transition: width 0.2s ease;
 }
 
-.drive-pdf-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-}
-
-.drive-pdf-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.drive-pdf-scroll {
-  overflow-y: auto;
-  max-height: 52vh;
-  width: 100%;
-  display: flex;
-  justify-content: center;
-}
-
-.drive-pdf-scroll canvas {
-  max-width: 100%;
-  height: auto;
-  border-radius: 8px;
-  background: #fff;
-}
-
 .drive-preview-foot {
   display: flex;
   align-items: center;
@@ -1194,6 +1204,124 @@ h3 {
 
 .cat-pill.active {
   color: #ffffff;
+}
+
+.drive-cat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.drive-cat-row .cat-pills {
+  flex: 1;
+  min-width: 0;
+}
+
+.drive-device-dropdown {
+  position: relative;
+  flex: none;
+  margin-top: 14px;
+  margin-left: auto;
+}
+
+.drive-device-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  min-width: 140px;
+  max-width: 270px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: var(--bg);
+  box-shadow: 2px 2px 5px var(--dark), -2px -2px 5px var(--light);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.drive-device-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-device-caret {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+
+.drive-device-btn[aria-expanded="true"] .drive-device-caret {
+  transform: rotate(180deg);
+}
+
+.drive-device-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 250px;
+  max-width: 72vw;
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 4px 4px 10px var(--dark), -4px -4px 10px var(--light);
+  z-index: 40;
+}
+
+.drive-device-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drive-device-item:hover {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.drive-device-box {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 5px;
+  border: 2px solid rgba(59, 130, 246, 0.55);
+  background: transparent;
+}
+
+.drive-device-item.selected .drive-device-box {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.drive-device-name {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 /* Storage & Settings Tab */
