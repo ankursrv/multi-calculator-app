@@ -22,6 +22,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { ClayCyanSurface, ClayInset, ClaySurface } from '../components/ClayBox';
 import { LinearGradient } from 'expo-linear-gradient';
 import PcBackupModal from '../components/PcBackupModal';
@@ -49,7 +50,8 @@ import {
   supported,
   getPermissionInfo,
   askPermission,
-  selectMorePhotos,
+  loadPhoneSyncEnabled,
+  savePhoneSyncEnabled,
   scanMediaLibrary,
   loadFolders,
   pickFolder,
@@ -170,6 +172,134 @@ function isImageName(name) {
   return ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic'].includes(ext);
 }
 
+const VIDEO_EXTENSIONS = new Set(['mp4', 'mkv', 'avi', 'mov', '3gp', 'webm', 'm4v']);
+
+function isVideoItem(item) {
+  if (!item) return false;
+  if (item.type === 'video' || item.category === 'video') return true;
+  const ext = String(item.name || '').split('.').pop().toLowerCase();
+  return VIDEO_EXTENSIONS.has(ext);
+}
+
+function PopupVideoPlayer({ source, videoKey }) {
+  const [activeKey, setActiveKey] = useState(videoKey);
+  const [firstFrameReady, setFirstFrameReady] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const prevKeyRef = useRef(null);
+  const sourceReadyRef = useRef(true);
+  const autoPlayedKeyRef = useRef('');
+
+  if (activeKey !== videoKey) {
+    setActiveKey(videoKey);
+    setFirstFrameReady(false);
+    setVideoError(false);
+  }
+
+  const player = useVideoPlayer(source, (p) => {
+    p.loop = false;
+    p.play();
+  });
+
+  useEffect(() => {
+    let fallbackTimer = null;
+    const isInitial = prevKeyRef.current === null;
+    const isSwitch = !isInitial && prevKeyRef.current !== videoKey;
+    prevKeyRef.current = videoKey;
+
+    if (isInitial) {
+      sourceReadyRef.current = true;
+      autoPlayedKeyRef.current = videoKey;
+    } else if (isSwitch) {
+      sourceReadyRef.current = false;
+      autoPlayedKeyRef.current = '';
+    }
+
+    const markSourceTransitioned = () => {
+      sourceReadyRef.current = true;
+    };
+
+    const scheduleFallbackReveal = () => {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      fallbackTimer = setTimeout(() => {
+        if (sourceReadyRef.current) setFirstFrameReady(true);
+      }, 600);
+    };
+
+    const subSource = player.addListener('sourceChange', markSourceTransitioned);
+    const subLoad = player.addListener('sourceLoad', markSourceTransitioned);
+    const subStatus = player.addListener('statusChange', ({ status }) => {
+      if (status === 'loading') {
+        markSourceTransitioned();
+      } else if (status === 'error') {
+        markSourceTransitioned();
+        setVideoError(true);
+        setFirstFrameReady(true);
+      } else if (status === 'readyToPlay' && sourceReadyRef.current) {
+        if (autoPlayedKeyRef.current !== videoKey) {
+          autoPlayedKeyRef.current = videoKey;
+          try {
+            player.play();
+          } catch {
+            // ignore play error during rapid switch
+          }
+        }
+        scheduleFallbackReveal();
+      }
+    });
+
+    if (isInitial && player.status === 'readyToPlay') {
+      scheduleFallbackReveal();
+    } else if (isInitial && player.status === 'error') {
+      setVideoError(true);
+      setFirstFrameReady(true);
+    }
+
+    return () => {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      subSource.remove();
+      subLoad.remove();
+      subStatus.remove();
+    };
+  }, [player, videoKey]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // Player may already be released on unmount.
+      }
+    };
+  }, [player]);
+
+  return (
+    <View style={styles.previewVideoWrap} collapsable={false}>
+      <VideoView
+        player={player}
+        style={[styles.previewVideo, { opacity: firstFrameReady && !videoError ? 1 : 0 }]}
+        contentFit="contain"
+        nativeControls
+        useExoShutter={false}
+        fullscreenOptions={{ enable: true }}
+        surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
+        onFirstFrameRender={() => {
+          if (sourceReadyRef.current) setFirstFrameReady(true);
+        }}
+      />
+      {!firstFrameReady ? (
+        <View style={styles.previewVideoCover} pointerEvents="none">
+          <ActivityIndicator color="#38BDF8" />
+        </View>
+      ) : videoError ? (
+        <View style={styles.previewVideoCover}>
+          <MaterialCommunityIcons name="video-off-outline" size={40} color="#64748B" />
+          <Text style={styles.previewFileName}>Video could not be played.</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
   const visual = isVisual(item);
   const canShowImg = visual && item.uri && (item.source !== 'pc' || isImageName(item.name));
@@ -255,11 +385,23 @@ export default function PhoneStorageScreen({ onBack }) {
   const [doneMap, setDoneMap] = useState({});
   const [gridWidth, setGridWidth] = useState(0);
   const [backupOpen, setBackupOpen] = useState(false);
-  const [permDismissed, setPermDismissed] = useState(false);
+  const [syncEnabled, setSyncEnabled] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [tabRowWidth, setTabRowWidth] = useState(0);
   const [tabSlide] = useState(() => new Animated.Value(0));
+  const [syncToggleAnim] = useState(() => new Animated.Value(0));
+  const [previewSlideAnim] = useState(() => new Animated.Value(0));
+  const [previewFadeAnim] = useState(() => new Animated.Value(1));
+
+  useEffect(() => {
+    Animated.timing(syncToggleAnim, {
+      toValue: syncEnabled ? 1 : 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [syncEnabled, syncToggleAnim]);
 
   useEffect(() => {
     Animated.timing(tabSlide, {
@@ -283,6 +425,7 @@ export default function PhoneStorageScreen({ onBack }) {
 
   const mountedRef = useRef(true);
   const previewTokenRef = useRef(0);
+  const previewAnimatingRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -302,13 +445,35 @@ export default function PhoneStorageScreen({ onBack }) {
     setDoneMap(done || {});
   }, []);
 
-  const scan = useCallback(async () => {
+  const scan = useCallback(async (overrideEnabled) => {
     setError('');
-    const perm = await getPermissionInfo();
-    if (mountedRef.current) setPermission(perm);
+    const [perm, savedSync, savedFolders] = await Promise.all([
+      getPermissionInfo(),
+      loadPhoneSyncEnabled(),
+      loadFolders(),
+    ]);
+    if (mountedRef.current) {
+      setPermission(perm);
+      setFolders(savedFolders);
+    }
 
-    const savedFolders = await loadFolders();
-    if (mountedRef.current) setFolders(savedFolders);
+    const isExpoGoMode = perm.status === 'expo-go';
+    const effectiveEnabled =
+      typeof overrideEnabled === 'boolean'
+        ? overrideEnabled
+        : savedSync !== null
+          ? savedSync && (perm.granted || isExpoGoMode)
+          : !!perm.granted;
+
+    if (mountedRef.current) setSyncEnabled(effectiveEnabled);
+
+    if (!effectiveEnabled) {
+      if (!mountedRef.current) return;
+      setStaleFolders([]);
+      setItems([]);
+      setLoading(false);
+      return;
+    }
 
     const folderRes = await scanFolders(savedFolders);
     if (mountedRef.current) setStaleFolders(folderRes.stale || []);
@@ -521,7 +686,10 @@ export default function PhoneStorageScreen({ onBack }) {
     setPreviewPdfLoading(false);
     setPreviewPdfError('');
     setPreviewBusyAction(null);
-  }, []);
+    previewAnimatingRef.current = false;
+    previewSlideAnim.setValue(0);
+    previewFadeAnim.setValue(1);
+  }, [previewSlideAnim, previewFadeAnim]);
 
   const onSharePreview = async (item) => {
     if (!item || previewBusyAction) return;
@@ -606,29 +774,52 @@ export default function PhoneStorageScreen({ onBack }) {
     Linking.openSettings().catch(() => setError('Settings did not open. Open phone settings and allow Photos access.'));
   };
 
-  const onGrantPhotos = async () => {
-    setBusy(true);
-    const res = await askPermission();
-    setBusy(false);
-    if (mountedRef.current) setPermission(res);
-    if (res.granted) {
-      setLoading(true);
-      await scan();
-    } else if (res.canAskAgain === false && res.status !== 'expo-go') {
-      onOpenSettings();
+  const onTogglePhoneSync = async () => {
+    if (busy) return;
+    if (syncEnabled) {
+      await savePhoneSyncEnabled(false);
+      if (mountedRef.current) setSyncEnabled(false);
+      await scan(false);
+      return;
     }
-  };
 
-  const onSelectMore = async () => {
-    setBusy(true);
-    const res = await selectMorePhotos();
-    setBusy(false);
-    if (res.ok) {
-      setLoading(true);
-      await scan();
-    } else {
-      onPickGallery();
+    if (expoGo) {
+      await savePhoneSyncEnabled(true);
+      if (mountedRef.current) setSyncEnabled(true);
+      await scan(true);
+      if (picked.length === 0) onPickGallery();
+      return;
     }
+
+    if (permission?.granted) {
+      await savePhoneSyncEnabled(true);
+      if (mountedRef.current) {
+        setSyncEnabled(true);
+        setLoading(true);
+      }
+      await scan(true);
+      return;
+    }
+
+    if (permission?.canAskAgain !== false) {
+      setBusy(true);
+      const res = await askPermission();
+      setBusy(false);
+      if (mountedRef.current) setPermission(res);
+      if (res.granted) {
+        await savePhoneSyncEnabled(true);
+        if (mountedRef.current) {
+          setSyncEnabled(true);
+          setLoading(true);
+        }
+        await scan(true);
+      } else if (res.canAskAgain === false && res.status !== 'expo-go') {
+        onOpenSettings();
+      }
+      return;
+    }
+
+    onOpenSettings();
   };
 
   const onPickGallery = async () => {
@@ -763,8 +954,94 @@ export default function PhoneStorageScreen({ onBack }) {
   }, [allItems]);
 
   const driveHeaders = useMemo(() => (savedConn ? authHeaders(savedConn) : null), [savedConn]);
+  const previewList = activeTab === 'drive' ? driveFiles : visible;
+  const previewIndex = preview ? previewList.findIndex((i) => i.key === preview.key) : -1;
+  const hasPrevPreview = previewIndex > 0;
+  const hasNextPreview = previewIndex >= 0 && previewIndex < previewList.length - 1;
+
+  const navigatePreview = (direction) => {
+    if (previewAnimatingRef.current) return;
+    const nextIdx = previewIndex + direction;
+    if (nextIdx < 0 || nextIdx >= previewList.length) return;
+    const target = previewList[nextIdx];
+    const involveVideo = isVideoItem(preview) || isVideoItem(target);
+    const exitX = direction > 0 ? -32 : 32;
+    const enterX = direction > 0 ? 36 : -36;
+
+    previewAnimatingRef.current = true;
+    previewSlideAnim.stopAnimation();
+    previewFadeAnim.stopAnimation();
+
+    if (involveVideo) {
+      // Single-stage slide-in at full opacity avoids any exit->enter teleport blink on TextureView.
+      previewFadeAnim.setValue(1);
+      openPreviewModal(target);
+      previewSlideAnim.setValue(enterX);
+      Animated.timing(previewSlideAnim, {
+        toValue: 0,
+        duration: 210,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        previewAnimatingRef.current = false;
+      });
+      return;
+    }
+
+    Animated.parallel([
+      Animated.timing(previewSlideAnim, {
+        toValue: exitX,
+        duration: 90,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(previewFadeAnim, {
+        toValue: 0,
+        duration: 90,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      if (!mountedRef.current) {
+        previewAnimatingRef.current = false;
+        return;
+      }
+      openPreviewModal(target);
+      previewSlideAnim.setValue(enterX);
+      requestAnimationFrame(() => {
+        if (!mountedRef.current) {
+          previewAnimatingRef.current = false;
+          return;
+        }
+        Animated.parallel([
+          Animated.timing(previewSlideAnim, {
+            toValue: 0,
+            duration: 190,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(previewFadeAnim, {
+            toValue: 1,
+            duration: 190,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start(() => {
+          previewAnimatingRef.current = false;
+        });
+      });
+    });
+  };
+
+  const syncTrackBg = syncToggleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#1E293B', '#0EA5E9'],
+  });
+  const syncThumbX = syncToggleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [3, 27],
+  });
+
   const tileSize = gridWidth > 0 ? (gridWidth - 16 * 2 - 12 * (NUM_COLUMNS - 1)) / NUM_COLUMNS : 0;
-  const limited = !!(permission && permission.granted && permission.limited);
   const expoGo = !!(permission && permission.status === 'expo-go');
   const pillState = syncActivity.active
     ? 'syncing'
@@ -953,62 +1230,30 @@ export default function PhoneStorageScreen({ onBack }) {
 
       {activeTab === 'phone' ? (
         <>
-          {/* 3. Photos Access Permission Card (top-right X aligned cleanly above Allow Access) */}
-          {!permDismissed && permission && (limited || expoGo || !permission.granted) ? (
+          {/* 3. Phone Data Sync Toggle Card */}
+          {permission ? (
             <View style={styles.cardMargin}>
               <ClaySurface radius={24} style={styles.permissionBox}>
-                <View style={styles.permissionHeaderRow}>
-                  <Text style={styles.permissionTitle} numberOfLines={1}>
-                    {limited
-                      ? 'Limited photo access'
-                      : expoGo
-                        ? 'Expo Go mode'
-                        : 'Allow Photos access'}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => setPermDismissed(true)}
-                    hitSlop={HIT_SLOP}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Dismiss"
-                  >
-                    <ClayInset radius={13} style={styles.permissionDismiss}>
-                      <Ionicons name="close" size={14} color="#BDC8D1" />
-                    </ClayInset>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.permissionBottomRow}>
-                  <Text style={styles.permissionText}>
-                    {limited
-                      ? 'Only selected photos visible. Select more.'
-                      : expoGo
-                        ? 'Pick photos, PDFs or folders below.'
-                        : 'Auto-sync gallery, screenshots & WhatsApp.'}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (busy) return;
-                      if (limited) onSelectMore();
-                      else if (expoGo) onPickGallery();
-                      else if (permission.canAskAgain) onGrantPhotos();
-                      else onOpenSettings();
-                    }}
-                    activeOpacity={0.85}
-                    disabled={busy}
-                  >
-                    <ClayCyanSurface radius={14} disabled={busy} style={styles.grantBtn}>
-                      <Text style={styles.grantBtnText}>
-                        {limited
-                          ? 'Select more'
-                          : expoGo
-                            ? 'Pick photos'
-                            : permission.canAskAgain
-                              ? 'Allow Access'
-                              : 'Settings'}
-                      </Text>
-                    </ClayCyanSurface>
-                  </TouchableOpacity>
-                </View>
+                <Text style={styles.permissionTitle} numberOfLines={1}>
+                  Sync Phone Data
+                </Text>
+                <TouchableOpacity
+                  onPress={onTogglePhoneSync}
+                  activeOpacity={0.85}
+                  disabled={busy}
+                  accessibilityRole="switch"
+                  accessibilityLabel="Sync Phone Data"
+                  accessibilityState={{ checked: syncEnabled }}
+                >
+                  <Animated.View style={[styles.syncToggleTrack, { backgroundColor: syncTrackBg }]}>
+                    <Animated.View
+                      style={[
+                        styles.syncToggleThumb,
+                        { transform: [{ translateX: syncThumbX }] },
+                      ]}
+                    />
+                  </Animated.View>
+                </TouchableOpacity>
               </ClaySurface>
             </View>
           ) : null}
@@ -1347,6 +1592,16 @@ export default function PhoneStorageScreen({ onBack }) {
               </TouchableOpacity>
             </View>
 
+            <View style={[styles.previewSlideClip, pdfPreviewOpen && styles.previewSlideClipFull]}>
+              <Animated.View
+                style={[
+                  pdfPreviewOpen && styles.previewSlideClipFull,
+                  {
+                    transform: [{ translateX: previewSlideAnim }],
+                    opacity: previewFadeAnim,
+                  },
+                ]}
+              >
             {pdfPreviewOpen ? (
               <View style={styles.previewPdfBox}>
                 {previewPdfLoading ? (
@@ -1379,8 +1634,18 @@ export default function PhoneStorageScreen({ onBack }) {
                   />
                 ) : null}
               </View>
+            ) : preview && isVideoItem(preview) && preview.uri ? (
+              <PopupVideoPlayer
+                videoKey={preview.key}
+                source={
+                  preview.source === 'pc' && driveHeaders
+                    ? { uri: preview.uri, headers: driveHeaders }
+                    : { uri: preview.uri }
+                }
+              />
             ) : preview && isVisual(preview) && preview.uri && (preview.source !== 'pc' || isImageName(preview.name)) ? (
               <Image
+                key={preview.key}
                 source={
                   preview.source === 'pc' && driveHeaders
                     ? { uri: preview.uri, headers: driveHeaders }
@@ -1388,6 +1653,7 @@ export default function PhoneStorageScreen({ onBack }) {
                 }
                 style={styles.previewImage}
                 resizeMode="contain"
+                fadeDuration={0}
               />
             ) : preview && isTextFile(preview) ? (
               <View style={styles.previewTextBox}>
@@ -1418,6 +1684,8 @@ export default function PhoneStorageScreen({ onBack }) {
               <Text style={styles.metaText}>{preview?.album || preview?.folder || 'Phone'}</Text>
               {preview?.size ? <Text style={styles.metaText}>{prettySize(preview.size)}</Text> : null}
               {preview?.modified ? <Text style={styles.metaText}>{formatDate(preview.modified)}</Text> : null}
+            </View>
+              </Animated.View>
             </View>
 
             <View style={styles.modalActions}>
@@ -1468,6 +1736,32 @@ export default function PhoneStorageScreen({ onBack }) {
               </TouchableOpacity>
             </View>
           </SafeAreaView>
+
+          <View style={styles.previewNavRow}>
+            <TouchableOpacity
+              onPress={() => navigatePreview(-1)}
+              disabled={!hasPrevPreview}
+              activeOpacity={0.8}
+              style={[styles.previewNavBtn, !hasPrevPreview && styles.previewNavBtnDisabled]}
+            >
+              <Ionicons name="chevron-back" size={18} color={hasPrevPreview ? '#E2E8F0' : '#475569'} />
+              <Text style={[styles.previewNavText, !hasPrevPreview && styles.previewNavTextDisabled]}>
+                Prev
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => navigatePreview(1)}
+              disabled={!hasNextPreview}
+              activeOpacity={0.8}
+              style={[styles.previewNavBtn, !hasNextPreview && styles.previewNavBtnDisabled]}
+            >
+              <Text style={[styles.previewNavText, !hasNextPreview && styles.previewNavTextDisabled]}>
+                Next
+              </Text>
+              <Ionicons name="chevron-forward" size={18} color={hasNextPreview ? '#E2E8F0' : '#475569'} />
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
 
@@ -1608,30 +1902,32 @@ const styles = StyleSheet.create({
   centerTitle: { color: '#DEE1F9', fontSize: 15, fontWeight: '800' },
   centerText: { color: '#BDC8D1', fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
   permissionBox: {
-    flexDirection: 'column',
-    gap: 8,
-    paddingHorizontal: 15,
-    paddingVertical: 2,
-  },
-  permissionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  permissionBottomRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
   permissionTitle: { color: '#DEE1F9', fontSize: 14, fontWeight: '700', flex: 1 },
-  permissionText: { color: '#BDC8D1', fontSize: 11.5, lineHeight: 16, flex: 1 },
-  permissionDismiss: {
-    width: 26,
-    height: 26,
-    alignItems: 'center',
+  syncToggleTrack: {
+    width: 52,
+    height: 28,
+    borderRadius: 14,
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  syncToggleThumb: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    elevation: 3,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.35,
+    shadowRadius: 3,
   },
   grantBtn: {
     paddingHorizontal: 15,
@@ -1846,6 +2142,8 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(2, 4, 12, 0.9)',
   },
   modalCardFull: { flex: 1, maxHeight: '100%' },
+  previewSlideClip: { overflow: 'hidden' },
+  previewSlideClipFull: { flex: 1 },
   previewPdfBox: { flex: 1, width: '100%', minHeight: 360, borderRadius: 16, backgroundColor: '#020617', overflow: 'hidden' },
   pdfCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
   pdfWebView: { flex: 1, backgroundColor: '#020617' },
@@ -1858,6 +2156,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   previewImage: { width: '100%', height: 360, borderRadius: 16, backgroundColor: '#020617' },
+  previewVideoWrap: {
+    width: '100%',
+    height: 360,
+    borderRadius: 16,
+    backgroundColor: '#020617',
+    overflow: 'hidden',
+  },
+  previewVideo: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#020617',
+  },
+  previewVideoCover: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#020617',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    zIndex: 10,
+    elevation: 10,
+  },
   previewFileBox: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 30 },
   previewFileName: { color: '#CBD5E1', fontSize: 12, textAlign: 'center' },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
@@ -1910,6 +2229,32 @@ const styles = StyleSheet.create({
   previewTextBox: { width: '100%', height: 360, borderRadius: 16, backgroundColor: '#0A0E1B', padding: 12 },
   previewTextScroll: { flex: 1 },
   previewText: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
+  previewNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  previewNavBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: '#182038',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  previewNavBtnDisabled: {
+    backgroundColor: 'rgba(24, 32, 56, 0.45)',
+    borderColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  previewNavText: { color: '#E2E8F0', fontSize: 13.5, fontWeight: '700' },
+  previewNavTextDisabled: { color: '#475569' },
   addMenuCard: {
     padding: 18,
     gap: 10,

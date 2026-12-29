@@ -72,7 +72,8 @@
           "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to scan the PC backup QR code."
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "expo-video"
     ],
     "extra": {
       "eas": {

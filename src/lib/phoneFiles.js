@@ -14,13 +14,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const FOLDERS_KEY = '@pc_storage_folders_v1';
 const HIDDEN_KEY = '@pc_storage_hidden_v1';
-const MAX_MEDIA = 5000; // cap scan at 5,000 items for smooth performance
+const SYNC_ENABLED_KEY = '@pc_phone_sync_enabled_v1';
+const MAX_MEDIA = 20000; // cap scan at 20,000 items for smooth performance
 const MAX_HIDDEN = 5000;
 
-// Only photo + video are asked for. Audio is read through folders instead,
-// because Android 13+ splits audio into its own permission and a missing one
-// would block the whole gallery.
-const GRANULAR = ['photo', 'video'];
+// Request photo, video, and audio so all phone media syncs into the app.
+// Falls back to ['photo', 'video'] if audio permission is unavailable/denied.
+const GRANULAR = ['photo', 'video', 'audio'];
+const GRANULAR_FALLBACK = ['photo', 'video'];
 
 // Category order shown in the UI. `media` = from media library, `file` = from folders.
 export const FILE_CATEGORIES = [
@@ -53,7 +54,11 @@ const basePermission = (res) => ({
 export async function getPermissionInfo() {
   if (!supported()) return { granted: false, status: 'unavailable', canAskAgain: false };
   try {
-    const res = await MediaLibrary.getPermissionsAsync(false, GRANULAR);
+    let res = await MediaLibrary.getPermissionsAsync(false, GRANULAR);
+    if (!res?.granted) {
+      const fb = await MediaLibrary.getPermissionsAsync(false, GRANULAR_FALLBACK);
+      if (fb?.granted) res = fb;
+    }
     return { ...basePermission(res), expoGo: isExpoGo() };
   } catch (e) {
     if (isExpoGo()) return { granted: false, status: 'expo-go', canAskAgain: false, reason: 'expoGo' };
@@ -64,12 +69,35 @@ export async function getPermissionInfo() {
 export async function askPermission() {
   if (!supported()) return { granted: false, status: 'unavailable' };
   try {
-    const res = await MediaLibrary.requestPermissionsAsync(false, GRANULAR);
+    let res = await MediaLibrary.requestPermissionsAsync(false, GRANULAR);
+    if (!res?.granted) {
+      const fb = await MediaLibrary.requestPermissionsAsync(false, GRANULAR_FALLBACK);
+      if (fb?.granted) res = fb;
+    }
     return { ...basePermission(res), expoGo: isExpoGo() };
   } catch (e) {
     // Expo Go refuses this request on Android 13+; the picker path still works.
     if (isExpoGo()) return { granted: false, status: 'expo-go', canAskAgain: false, reason: 'expoGo' };
     return { granted: false, status: 'error', canAskAgain: false, message: e?.message || 'error' };
+  }
+}
+
+export async function loadPhoneSyncEnabled() {
+  try {
+    const raw = await AsyncStorage.getItem(SYNC_ENABLED_KEY);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePhoneSyncEnabled(enabled) {
+  try {
+    await AsyncStorage.setItem(SYNC_ENABLED_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // not fatal
   }
 }
 
@@ -177,27 +205,53 @@ async function loadAlbumTitles() {
 export async function scanMediaLibrary({ max = MAX_MEDIA } = {}) {
   if (!supported()) return { ok: false, reason: 'unsupported', items: [] };
   try {
-    const perm = await MediaLibrary.getPermissionsAsync(false, GRANULAR);
-    if (!perm.granted) return { ok: false, reason: 'denied', items: [], limited: false };
+    let perm = await MediaLibrary.getPermissionsAsync(false, GRANULAR);
+    let mediaTypesToQuery = ['photo', 'video', 'audio'];
+    if (!perm.granted) {
+      const fbPerm = await MediaLibrary.getPermissionsAsync(false, GRANULAR_FALLBACK);
+      if (!fbPerm.granted) return { ok: false, reason: 'denied', items: [], limited: false };
+      perm = fbPerm;
+      mediaTypesToQuery = ['photo', 'video'];
+    }
 
     const albumTitles = await loadAlbumTitles();
     const items = [];
     let after;
     let guard = 0;
 
-    while (items.length < max && guard < 60) {
+    while (items.length < max && guard < 250) {
       guard += 1;
-      const page = await MediaLibrary.getAssetsAsync({
-        first: 100,
-        after,
-        mediaType: ['photo', 'video'],
-        sortBy: 'creationTime',
-      });
+      let page;
+      try {
+        page = await MediaLibrary.getAssetsAsync({
+          first: 100,
+          after,
+          mediaType: mediaTypesToQuery,
+          sortBy: 'creationTime',
+        });
+      } catch (pageErr) {
+        if (mediaTypesToQuery.includes('audio')) {
+          mediaTypesToQuery = ['photo', 'video'];
+          page = await MediaLibrary.getAssetsAsync({
+            first: 100,
+            after,
+            mediaType: mediaTypesToQuery,
+            sortBy: 'creationTime',
+          });
+        } else {
+          throw pageErr;
+        }
+      }
       const assets = page.assets || [];
       if (!assets.length) break;
 
       assets.forEach((asset) => {
-        const mediaType = asset.mediaType === 'video' ? 'video' : 'photo';
+        const mediaType =
+          asset.mediaType === 'video'
+            ? 'video'
+            : asset.mediaType === 'audio'
+              ? 'audio'
+              : 'photo';
         const albumTitle = albumTitles[asset.albumId] || '';
         const category = classifyByAlbum(albumTitle, asset.filename, mediaType);
         items.push({
