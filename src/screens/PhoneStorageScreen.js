@@ -16,12 +16,15 @@ import {
   Linking,
   AppState,
   TextInput,
+  PanResponder,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
+import { Asset } from 'expo-asset';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { ClayCyanSurface, ClayInset, ClaySurface } from '../components/ClayBox';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -75,11 +78,41 @@ import {
 
 const NUM_COLUMNS = 3;
 
-function buildPdfHtml(base64) {
+let offlinePdfAssetsPromise = null;
+
+async function loadOfflinePdfAssets() {
+  if (!offlinePdfAssetsPromise) {
+    offlinePdfAssetsPromise = (async () => {
+      const [libAsset, workerAsset] = await Promise.all([
+        Asset.fromModule(require('../../assets/pdf/pdf.min.pdfjs')).downloadAsync(),
+        Asset.fromModule(require('../../assets/pdf/pdf.worker.min.pdfjs')).downloadAsync(),
+      ]);
+      const [libSource, workerSource] = await Promise.all([
+        FileSystem.readAsStringAsync(libAsset.localUri || libAsset.uri, {
+          encoding: FileSystem.EncodingType.UTF8,
+        }),
+        FileSystem.readAsStringAsync(workerAsset.localUri || workerAsset.uri, {
+          encoding: FileSystem.EncodingType.UTF8,
+        }),
+      ]);
+      if (!libSource || !workerSource) throw new Error('Offline PDF assets missing');
+      return { libSource, workerSource };
+    })().catch((err) => {
+      offlinePdfAssetsPromise = null;
+      throw err;
+    });
+  }
+  return offlinePdfAssetsPromise;
+}
+
+function buildPdfHtml(base64, libSource, workerSource) {
   const safeBase64 = String(base64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  const safeLib = String(libSource || '').replace(/<\/script/gi, '<\\/script');
+  const workerLiteral = JSON.stringify(String(workerSource || '')).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html>
 <head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
 <style>
   html, body { margin: 0; padding: 0; background: #020617; }
@@ -87,11 +120,11 @@ function buildPdfHtml(base64) {
   canvas { width: 100%; height: auto; background: #ffffff; border-radius: 4px; }
   #msg { color: #94A3B8; font-family: sans-serif; font-size: 14px; padding: 28px 16px; text-align: center; }
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
 <div id="msg">Loading PDF...</div>
 <div id="pages"></div>
+<script>${safeLib}</script>
 <script>
 (function () {
   var msg = document.getElementById('msg');
@@ -100,7 +133,9 @@ function buildPdfHtml(base64) {
     return;
   }
   try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    var workerCode = ${workerLiteral};
+    var workerBlob = new Blob([workerCode], { type: 'application/javascript' });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
   } catch (e) {}
   var raw = '${safeBase64}';
   function toBytes(b64) {
@@ -179,6 +214,15 @@ function isVideoItem(item) {
   if (item.type === 'video' || item.category === 'video') return true;
   const ext = String(item.name || '').split('.').pop().toLowerCase();
   return VIDEO_EXTENSIONS.has(ext);
+}
+
+const AUDIO_EXTENSIONS = new Set(['mp3', 'm4a', 'wav', 'aac', 'ogg', 'opus', 'flac', 'amr', 'wma']);
+
+function isAudioItem(item) {
+  if (!item) return false;
+  if (item.type === 'audio' || item.category === 'audio') return true;
+  const ext = String(item.name || '').split('.').pop().toLowerCase();
+  return AUDIO_EXTENSIONS.has(ext);
 }
 
 function PopupVideoPlayer({ source, videoKey }) {
@@ -300,7 +344,185 @@ function PopupVideoPlayer({ source, videoKey }) {
   );
 }
 
-function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
+function createPreviewSwipeResponder(getNav, slideAnim, animatingRef) {
+  return PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => {
+      if (animatingRef.current || !getNav().active) return false;
+      return (
+        Math.abs(gesture.dx) > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35
+      );
+    },
+    onPanResponderMove: (_, gesture) => {
+      if (animatingRef.current) return;
+      const nav = getNav();
+      const blocked = (gesture.dx > 0 && !nav.hasPrev) || (gesture.dx < 0 && !nav.hasNext);
+      slideAnim.setValue(blocked ? gesture.dx * 0.22 : gesture.dx * 0.9);
+    },
+    onPanResponderRelease: (_, gesture) => {
+      const nav = getNav();
+      if (animatingRef.current) return;
+      const dx = gesture.dx;
+      const isNext = dx < 0;
+      const passed = Math.abs(dx) > 56 || (Math.abs(gesture.vx) > 0.45 && Math.abs(dx) > 20);
+      const canNavigate = passed && (isNext ? nav.hasNext : nav.hasPrev);
+      if (canNavigate && typeof nav.navigate === 'function') {
+        nav.navigate(isNext ? 1 : -1, dx);
+        return;
+      }
+      Animated.spring(slideAnim, {
+        toValue: 0,
+        useNativeDriver: true,
+        friction: 8,
+        tension: 80,
+      }).start();
+    },
+    onPanResponderTerminate: () => {
+      if (!animatingRef.current) {
+        Animated.spring(slideAnim, {
+          toValue: 0,
+          useNativeDriver: true,
+          friction: 8,
+          tension: 80,
+        }).start();
+      }
+    },
+  });
+}
+
+function formatAudioTime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function PopupAudioPlayer({ source, name }) {
+  const player = useAudioPlayer(source, { updateInterval: 200 });
+  const status = useAudioPlayerStatus(player);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const duration = Number(status?.duration) || 0;
+  const currentTime = Number(status?.currentTime) || 0;
+  const progress = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
+  const playing = !!status?.playing;
+  const hasError = !!status?.error;
+  const loaded = !!status?.isLoaded;
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // Player may already be released on unmount.
+      }
+    };
+  }, [player]);
+
+  const seekPlayer = (seconds) => {
+    try {
+      const res = player.seekTo(seconds);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch {
+      // Ignore seek errors while loading.
+    }
+  };
+
+  const togglePlay = () => {
+    if (hasError) return;
+    if (playing) {
+      try {
+        player.pause();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (duration > 0 && currentTime >= duration - 0.25) seekPlayer(0);
+    try {
+      player.play();
+    } catch {
+      // ignore
+    }
+  };
+
+  const skipBy = (delta) => {
+    if (hasError || !duration) return;
+    const target = Math.max(0, Math.min(duration, currentTime + delta));
+    seekPlayer(target);
+  };
+
+  const onSeekPress = (event) => {
+    if (hasError || !duration || !trackWidth) return;
+    const x = Number(event?.nativeEvent?.locationX) || 0;
+    const ratio = Math.max(0, Math.min(1, x / trackWidth));
+    seekPlayer(ratio * duration);
+  };
+
+  return (
+    <View style={styles.previewAudioCard}>
+      <View style={styles.previewAudioArt}>
+        <MaterialCommunityIcons name="music-note" size={54} color="#38BDF8" />
+      </View>
+      <Text style={styles.previewAudioName} numberOfLines={2}>
+        {name || 'Audio file'}
+      </Text>
+
+      {hasError ? (
+        <Text style={styles.previewAudioError}>Audio could not be played.</Text>
+      ) : (
+        <>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={onSeekPress}
+            onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+            disabled={!duration}
+            style={styles.previewAudioTrackWrap}
+          >
+            <View style={styles.previewAudioTrack}>
+              <View style={[styles.previewAudioFill, { width: `${progress * 100}%` }]} />
+            </View>
+          </TouchableOpacity>
+
+          <View style={styles.previewAudioTimes}>
+            <Text style={styles.previewAudioTime}>{formatAudioTime(currentTime)}</Text>
+            <Text style={styles.previewAudioTime}>{duration > 0 ? formatAudioTime(duration) : '--:--'}</Text>
+          </View>
+
+          <View style={styles.previewAudioControls}>
+            <TouchableOpacity
+              onPress={() => skipBy(-10)}
+              disabled={!duration}
+              activeOpacity={0.8}
+              style={[styles.previewAudioSkipBtn, !duration && styles.previewAudioBtnDisabled]}
+            >
+              <MaterialCommunityIcons name="rewind-10" size={26} color="#CBD5E1" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={togglePlay} activeOpacity={0.86} style={styles.previewAudioPlayBtn}>
+              <Ionicons name={playing ? 'pause' : 'play'} size={30} color="#04101E" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => skipBy(10)}
+              disabled={!duration}
+              activeOpacity={0.8}
+              style={[styles.previewAudioSkipBtn, !duration && styles.previewAudioBtnDisabled]}
+            >
+              <MaterialCommunityIcons name="fast-forward-10" size={26} color="#CBD5E1" />
+            </TouchableOpacity>
+          </View>
+
+          {!loaded ? (
+            <View style={styles.previewAudioLoading}>
+              <ActivityIndicator size="small" color="#38BDF8" />
+              <Text style={styles.previewAudioHint}>Loading audio...</Text>
+            </View>
+          ) : !playing ? (
+            <Text style={styles.previewAudioHint}>Tap play to listen</Text>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+const Tile = React.memo(function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
   const visual = isVisual(item);
   const canShowImg = visual && item.uri && (item.source !== 'pc' || isImageName(item.name));
   const source = canShowImg
@@ -312,8 +534,8 @@ function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
   return (
     <TouchableOpacity
       style={{ width: size, height: size }}
-      onPress={onPress}
-      onLongPress={onLongPress}
+      onPress={() => onPress?.(item)}
+      onLongPress={() => onLongPress?.(item)}
       delayLongPress={350}
       activeOpacity={0.82}
       accessibilityRole="button"
@@ -355,7 +577,7 @@ function Tile({ item, size, backedUp, imageHeaders, onPress, onLongPress }) {
       </ClaySurface>
     </TouchableOpacity>
   );
-}
+});
 
 export default function PhoneStorageScreen({ onBack }) {
   const [activeTab, setActiveTab] = useState('phone'); // 'phone' | 'drive'
@@ -374,7 +596,7 @@ export default function PhoneStorageScreen({ onBack }) {
   const [previewText, setPreviewText] = useState('');
   const [previewTextLoading, setPreviewTextLoading] = useState(false);
   const [previewTextError, setPreviewTextError] = useState('');
-  const [previewPdfBase64, setPreviewPdfBase64] = useState('');
+  const [previewPdfHtml, setPreviewPdfHtml] = useState('');
   const [previewPdfLoading, setPreviewPdfLoading] = useState(false);
   const [previewPdfError, setPreviewPdfError] = useState('');
   const [previewBusyAction, setPreviewBusyAction] = useState(null);
@@ -426,6 +648,7 @@ export default function PhoneStorageScreen({ onBack }) {
   const mountedRef = useRef(true);
   const previewTokenRef = useRef(0);
   const previewAnimatingRef = useRef(false);
+  const previewNavRef = useRef({ navigate: null, hasPrev: false, hasNext: false, active: false });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -600,17 +823,13 @@ export default function PhoneStorageScreen({ onBack }) {
 
   // Drive files load when switching to the PC Drive tab or refreshing.
 
-  const pdfHtml = useMemo(
-    () => (previewPdfBase64 ? buildPdfHtml(previewPdfBase64) : ''),
-    [previewPdfBase64]
-  );
   const pdfPreviewOpen = !!(preview && isPdfFile(preview));
 
-  const openPreviewModal = (item) => {
+  const openPreviewModal = useCallback((item) => {
     const token = previewTokenRef.current + 1;
     previewTokenRef.current = token;
     setPreview(item);
-    setPreviewPdfBase64('');
+    setPreviewPdfHtml('');
     setPreviewPdfError('');
     setPreviewPdfLoading(false);
 
@@ -631,11 +850,16 @@ export default function PhoneStorageScreen({ onBack }) {
             tempUri = readable.temp ? readable.uri : '';
             readUri = readable.uri;
           }
-          const base64 = await FileSystem.readAsStringAsync(readUri, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
+          const [base64, assets] = await Promise.all([
+            FileSystem.readAsStringAsync(readUri, {
+              encoding: FileSystem.EncodingType.Base64,
+            }),
+            loadOfflinePdfAssets(),
+          ]);
           if (!base64) throw new Error('empty');
-          if (mountedRef.current && previewTokenRef.current === token) setPreviewPdfBase64(base64);
+          if (mountedRef.current && previewTokenRef.current === token) {
+            setPreviewPdfHtml(buildPdfHtml(base64, assets.libSource, assets.workerSource));
+          }
         } catch {
           if (mountedRef.current && previewTokenRef.current === token) {
             setPreviewPdfError('This PDF could not be previewed.');
@@ -675,14 +899,14 @@ export default function PhoneStorageScreen({ onBack }) {
       setPreviewTextLoading(false);
       setPreviewTextError('');
     }
-  };
+  }, [savedConn]);
 
   const closePreview = useCallback(() => {
     setPreview(null);
     setPreviewText('');
     setPreviewTextLoading(false);
     setPreviewTextError('');
-    setPreviewPdfBase64('');
+    setPreviewPdfHtml('');
     setPreviewPdfLoading(false);
     setPreviewPdfError('');
     setPreviewBusyAction(null);
@@ -750,7 +974,7 @@ export default function PhoneStorageScreen({ onBack }) {
     }
   };
 
-  const onDeletePcPreview = (item) => {
+  const onDeletePcPreview = useCallback((item) => {
     if (!item || item.source !== 'pc') return;
     Alert.alert('Move to PC Trash?', `${item.name}\nFile will move to .Trash inside your PC backup folder.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -768,7 +992,7 @@ export default function PhoneStorageScreen({ onBack }) {
         },
       },
     ]);
-  };
+  }, [savedConn, closePreview, loadDriveFiles]);
 
   const onOpenSettings = () => {
     Linking.openSettings().catch(() => setError('Settings did not open. Open phone settings and allow Photos access.'));
@@ -907,7 +1131,7 @@ export default function PhoneStorageScreen({ onBack }) {
     [closePreview]
   );
 
-  const askRemoveItem = (item) => {
+  const askRemoveItem = useCallback((item) => {
     if (item?.source === 'pc') {
       onDeletePcPreview(item);
       return;
@@ -916,7 +1140,7 @@ export default function PhoneStorageScreen({ onBack }) {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => removeItem(item) },
     ]);
-  };
+  }, [onDeletePcPreview, removeItem]);
 
   const onRestore = async () => {
     const next = await clearHidden();
@@ -959,78 +1183,105 @@ export default function PhoneStorageScreen({ onBack }) {
   const hasPrevPreview = previewIndex > 0;
   const hasNextPreview = previewIndex >= 0 && previewIndex < previewList.length - 1;
 
-  const navigatePreview = (direction) => {
-    if (previewAnimatingRef.current) return;
-    const nextIdx = previewIndex + direction;
-    if (nextIdx < 0 || nextIdx >= previewList.length) return;
-    const target = previewList[nextIdx];
-    const involveVideo = isVideoItem(preview) || isVideoItem(target);
-    const exitX = direction > 0 ? -32 : 32;
-    const enterX = direction > 0 ? 36 : -36;
+  const navigatePreview = useCallback(
+    (direction, dragDx = null) => {
+      if (previewAnimatingRef.current) return;
+      const nextIdx = previewIndex + direction;
+      if (nextIdx < 0 || nextIdx >= previewList.length) return;
+      const target = previewList[nextIdx];
+      const involveVideo = isVideoItem(preview) || isVideoItem(target);
+      const exitX =
+        direction > 0 ? Math.min(-32, (dragDx ?? 0) - 24) : Math.max(32, (dragDx ?? 0) + 24);
+      const enterX = direction > 0 ? 36 : -36;
 
-    previewAnimatingRef.current = true;
-    previewSlideAnim.stopAnimation();
-    previewFadeAnim.stopAnimation();
+      previewAnimatingRef.current = true;
+      previewSlideAnim.stopAnimation();
+      previewFadeAnim.stopAnimation();
 
-    if (involveVideo) {
-      // Single-stage slide-in at full opacity avoids any exit->enter teleport blink on TextureView.
-      previewFadeAnim.setValue(1);
-      openPreviewModal(target);
-      previewSlideAnim.setValue(enterX);
-      Animated.timing(previewSlideAnim, {
-        toValue: 0,
-        duration: 210,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start(() => {
-        previewAnimatingRef.current = false;
-      });
-      return;
-    }
-
-    Animated.parallel([
-      Animated.timing(previewSlideAnim, {
-        toValue: exitX,
-        duration: 90,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }),
-      Animated.timing(previewFadeAnim, {
-        toValue: 0,
-        duration: 90,
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      if (!mountedRef.current) {
-        previewAnimatingRef.current = false;
+      if (involveVideo) {
+        // Single-stage slide-in at full opacity avoids any exit->enter teleport blink on TextureView.
+        previewFadeAnim.setValue(1);
+        openPreviewModal(target);
+        previewSlideAnim.setValue(enterX);
+        Animated.timing(previewSlideAnim, {
+          toValue: 0,
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start(() => {
+          previewAnimatingRef.current = false;
+        });
         return;
       }
-      openPreviewModal(target);
-      previewSlideAnim.setValue(enterX);
-      requestAnimationFrame(() => {
+
+      Animated.parallel([
+        Animated.timing(previewSlideAnim, {
+          toValue: exitX,
+          duration: 90,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(previewFadeAnim, {
+          toValue: 0,
+          duration: 90,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
         if (!mountedRef.current) {
           previewAnimatingRef.current = false;
           return;
         }
-        Animated.parallel([
-          Animated.timing(previewSlideAnim, {
-            toValue: 0,
-            duration: 190,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-          Animated.timing(previewFadeAnim, {
-            toValue: 1,
-            duration: 190,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-        ]).start(() => {
-          previewAnimatingRef.current = false;
+        openPreviewModal(target);
+        previewSlideAnim.setValue(enterX);
+        requestAnimationFrame(() => {
+          if (!mountedRef.current) {
+            previewAnimatingRef.current = false;
+            return;
+          }
+          Animated.parallel([
+            Animated.timing(previewSlideAnim, {
+              toValue: 0,
+              duration: 190,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+            Animated.timing(previewFadeAnim, {
+              toValue: 1,
+              duration: 190,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+          ]).start(() => {
+            previewAnimatingRef.current = false;
+          });
         });
       });
-    });
-  };
+    },
+    [
+      previewIndex,
+      previewList,
+      preview,
+      previewSlideAnim,
+      previewFadeAnim,
+      openPreviewModal,
+    ]
+  );
+
+  // Ref is only read by the memoized responder below; keep it in sync so
+  // gesture handlers always see the latest preview/navigation state.
+  useEffect(() => {
+    previewNavRef.current = {
+      navigate: navigatePreview,
+      hasPrev: hasPrevPreview,
+      hasNext: hasNextPreview,
+      active: !!preview,
+    };
+  }, [navigatePreview, hasPrevPreview, hasNextPreview, preview]);
+
+  // eslint-disable-next-line react-hooks/refs -- refs are only read inside gesture handlers, not during render
+  const [previewSwipeResponder] = useState(() =>
+    createPreviewSwipeResponder(() => previewNavRef.current, previewSlideAnim, previewAnimatingRef)
+  );
 
   const syncTrackBg = syncToggleAnim.interpolate({
     inputRange: [0, 1],
@@ -1048,6 +1299,35 @@ export default function PhoneStorageScreen({ onBack }) {
     : pcStatus.state === 'online'
       ? 'live'
       : 'offline';
+
+  const renderPhoneItem = useCallback(
+    ({ item }) =>
+      tileSize > 0 ? (
+        <Tile
+          item={item}
+          size={tileSize}
+          backedUp={savedConn ? isItemBackedUp(item, savedConn, doneMap) : false}
+          onPress={openPreviewModal}
+          onLongPress={askRemoveItem}
+        />
+      ) : null,
+    [tileSize, savedConn, doneMap, openPreviewModal, askRemoveItem]
+  );
+
+  const renderDriveItem = useCallback(
+    ({ item }) =>
+      tileSize > 0 ? (
+        <Tile
+          item={item}
+          size={tileSize}
+          backedUp
+          imageHeaders={driveHeaders}
+          onPress={openPreviewModal}
+          onLongPress={onDeletePcPreview}
+        />
+      ) : null,
+    [tileSize, driveHeaders, openPreviewModal, onDeletePcPreview]
+  );
 
   const renderHeader = (statusLabel, dotColor) => (
     <View style={styles.clayHeader}>
@@ -1401,8 +1681,11 @@ export default function PhoneStorageScreen({ onBack }) {
               contentContainerStyle={styles.grid}
               columnWrapperStyle={styles.gridRow}
               onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
-              initialNumToRender={24}
+              initialNumToRender={18}
+              maxToRenderPerBatch={18}
+              updateCellsBatchingPeriod={50}
               windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
               refreshing={refreshing}
               onRefresh={onRefresh}
               ListEmptyComponent={
@@ -1416,17 +1699,7 @@ export default function PhoneStorageScreen({ onBack }) {
                   </Text>
                 </View>
               }
-              renderItem={({ item }) =>
-                tileSize > 0 ? (
-                  <Tile
-                    item={item}
-                    size={tileSize}
-                    backedUp={savedConn ? isItemBackedUp(item, savedConn, doneMap) : false}
-                    onPress={() => openPreviewModal(item)}
-                    onLongPress={() => askRemoveItem(item)}
-                  />
-                ) : null
-              }
+              renderItem={renderPhoneItem}
             />
           )}
         </>
@@ -1553,6 +1826,11 @@ export default function PhoneStorageScreen({ onBack }) {
               contentContainerStyle={styles.grid}
               columnWrapperStyle={styles.gridRow}
               onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
+              initialNumToRender={18}
+              maxToRenderPerBatch={18}
+              updateCellsBatchingPeriod={50}
+              windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
               refreshing={refreshing}
               onRefresh={onRefresh}
               ListEmptyComponent={
@@ -1562,18 +1840,7 @@ export default function PhoneStorageScreen({ onBack }) {
                   <Text style={styles.centerText}>Back up files from Phone Files tab to browse them here.</Text>
                 </View>
               }
-              renderItem={({ item }) =>
-                tileSize > 0 ? (
-                  <Tile
-                    item={item}
-                    size={tileSize}
-                    backedUp
-                    imageHeaders={driveHeaders}
-                    onPress={() => openPreviewModal(item)}
-                    onLongPress={() => onDeletePcPreview(item)}
-                  />
-                ) : null
-              }
+              renderItem={renderDriveItem}
             />
           )}
         </View>
@@ -1592,7 +1859,10 @@ export default function PhoneStorageScreen({ onBack }) {
               </TouchableOpacity>
             </View>
 
-            <View style={[styles.previewSlideClip, pdfPreviewOpen && styles.previewSlideClipFull]}>
+            <View
+              style={[styles.previewSlideClip, pdfPreviewOpen && styles.previewSlideClipFull]}
+              {...previewSwipeResponder.panHandlers}
+            >
               <Animated.View
                 style={[
                   pdfPreviewOpen && styles.previewSlideClipFull,
@@ -1622,10 +1892,10 @@ export default function PhoneStorageScreen({ onBack }) {
                       <Text style={styles.openBtnText}>Open in PDF App</Text>
                     </TouchableOpacity>
                   </View>
-                ) : pdfHtml ? (
+                ) : previewPdfHtml ? (
                   <WebView
                     originWhitelist={['*']}
-                    source={{ html: pdfHtml, baseUrl: 'https://cdnjs.cloudflare.com' }}
+                    source={{ html: previewPdfHtml, baseUrl: 'https://localhost' }}
                     style={styles.pdfWebView}
                     javaScriptEnabled
                     domStorageEnabled
@@ -1637,6 +1907,16 @@ export default function PhoneStorageScreen({ onBack }) {
             ) : preview && isVideoItem(preview) && preview.uri ? (
               <PopupVideoPlayer
                 videoKey={preview.key}
+                source={
+                  preview.source === 'pc' && driveHeaders
+                    ? { uri: preview.uri, headers: driveHeaders }
+                    : { uri: preview.uri }
+                }
+              />
+            ) : preview && isAudioItem(preview) && preview.uri ? (
+              <PopupAudioPlayer
+                key={preview.key}
+                name={preview.name}
                 source={
                   preview.source === 'pc' && driveHeaders
                     ? { uri: preview.uri, headers: driveHeaders }
@@ -2177,6 +2457,81 @@ const styles = StyleSheet.create({
     zIndex: 10,
     elevation: 10,
   },
+  previewAudioCard: {
+    width: '100%',
+    borderRadius: 16,
+    backgroundColor: '#020617',
+    paddingHorizontal: 18,
+    paddingVertical: 24,
+    alignItems: 'center',
+    gap: 10,
+  },
+  previewAudioArt: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  previewAudioName: { color: '#DEE1F9', fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  previewAudioError: { color: '#FCA5A5', fontSize: 12, textAlign: 'center', paddingVertical: 8 },
+  previewAudioTrackWrap: { width: '100%', paddingVertical: 10 },
+  previewAudioTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#1E293B',
+    overflow: 'hidden',
+  },
+  previewAudioFill: { height: '100%', borderRadius: 3, backgroundColor: '#38BDF8' },
+  previewAudioTimes: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: -4,
+  },
+  previewAudioTime: { color: '#94A3B8', fontSize: 11, fontWeight: '600' },
+  previewAudioControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 30,
+    marginTop: 4,
+  },
+  previewAudioSkipBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#182038',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewAudioBtnDisabled: { opacity: 0.45 },
+  previewAudioPlayBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#38BDF8',
+    borderTopWidth: 1.2,
+    borderTopColor: 'rgba(255, 255, 255, 0.55)',
+    borderBottomWidth: 2.5,
+    borderBottomColor: '#0369A1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewAudioLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 2,
+  },
+  previewAudioHint: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
   previewFileBox: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 30 },
   previewFileName: { color: '#CBD5E1', fontSize: 12, textAlign: 'center' },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
