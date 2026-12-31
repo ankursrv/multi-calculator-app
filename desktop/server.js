@@ -1111,8 +1111,24 @@ function createBackupServer({
   function handleListFiles(req, res, url) {
     if (!requireAuth(req, res)) return;
     const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-    const category = String(url.searchParams.get('category') || 'all').trim().toLowerCase();
-    const device = String(url.searchParams.get('device') || '').trim();
+    const categories = Array.from(
+      new Set(
+        url.searchParams
+          .getAll('category')
+          .flatMap((val) => String(val).split(','))
+          .map((val) => val.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    const devices = Array.from(
+      new Set(
+        url.searchParams
+          .getAll('device')
+          .flatMap((val) => String(val).split(','))
+          .map((val) => val.trim())
+          .filter(Boolean)
+      )
+    );
     const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
     const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || 120));
 
@@ -1120,11 +1136,13 @@ function createBackupServer({
     // Hide ghost entries whose files were deleted from disk outside the app.
     all = all.filter(entryExistsOnDisk);
     const stats = buildStats();
-    if (category && category !== 'all') {
-      all = all.filter((f) => String(f.category || '').toLowerCase() === category);
+    if (categories.length && !categories.includes('all')) {
+      const categorySet = new Set(categories);
+      all = all.filter((f) => categorySet.has(String(f.category || '').toLowerCase()));
     }
-    if (device) {
-      all = all.filter((f) => f.device === device);
+    if (devices.length) {
+      const deviceSet = new Set(devices);
+      all = all.filter((f) => deviceSet.has(f.device));
     }
     if (q) {
       all = all.filter(

@@ -231,6 +231,52 @@ async function main() {
   assert.strictEqual(collided.status, 200);
   assert.strictEqual(collided.json.path, 'TestPhone/pdf/Picked/notes (2).txt');
 
+  // Multi-device filter on /api/files (repeated device params)
+  const otherDevUpload = await request(
+    `${base}/api/upload?name=other-device.txt&category=pdf&sub=Picked&device=OtherPhone&modified=123998&key=k-other-dev`,
+    {
+      method: 'POST',
+      headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' },
+      body: Buffer.from('other device file'),
+    }
+  );
+  assert.strictEqual(otherDevUpload.status, 200);
+  const multiDevRes = await request(`${base}/api/files?device=TestPhone&device=OtherPhone`, {
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(multiDevRes.status, 200);
+  assert.strictEqual(multiDevRes.json.total, 3, 'both selected devices must be included');
+  const singleDevRes = await request(`${base}/api/files?device=OtherPhone`, {
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(singleDevRes.json.total, 1, 'single device filter must still work');
+
+  // Multi-category filter on /api/files (repeated category params)
+  const photoUpload = await request(
+    `${base}/api/upload?name=photo-only.jpg&category=photo&sub=DCIM&device=OtherPhone&modified=123997&key=k-photo-only`,
+    {
+      method: 'POST',
+      headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' },
+      body: Buffer.from('photo bytes'),
+    }
+  );
+  assert.strictEqual(photoUpload.status, 200);
+  const pdfOnlyRes = await request(`${base}/api/files?category=pdf`, {
+    headers: { 'x-device-token': token },
+  });
+  const multiCatRes = await request(`${base}/api/files?category=pdf&category=photo`, {
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(
+    multiCatRes.json.total,
+    pdfOnlyRes.json.total + 1,
+    'both selected categories must be included'
+  );
+  const singleCatRes = await request(`${base}/api/files?category=photo`, {
+    headers: { 'x-device-token': token },
+  });
+  assert.strictEqual(singleCatRes.json.total, 1, 'single category filter must still work');
+
   // Two-way Drive API: list & download
   const listRes = await request(`${base}/api/files?q=notes`, {
     headers: { 'x-device-token': token },

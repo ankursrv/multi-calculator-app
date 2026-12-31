@@ -811,11 +811,15 @@ export async function fetchPcFiles(connection, { q = '', category = 'all', devic
   if (!connection?.url) throw new Error('PC is not connected.');
   const params = new URLSearchParams({
     q: String(q || ''),
-    category: String(category || 'all'),
-    device: String(device || ''),
     offset: String(offset),
     limit: String(limit),
   });
+  const categories = Array.isArray(category) ? category : category ? [category] : [];
+  const cats = categories.map(String).filter(Boolean);
+  if (cats.length) cats.forEach((cat) => params.append('category', cat));
+  else params.append('category', 'all');
+  const devices = Array.isArray(device) ? device : device ? [device] : [];
+  devices.filter(Boolean).forEach((dev) => params.append('device', String(dev)));
   const { res } = await fetchJsonWithTimeout(
     `${connection.url}/api/files?${params.toString()}`,
     { method: 'GET', headers: authHeaders(connection) },
