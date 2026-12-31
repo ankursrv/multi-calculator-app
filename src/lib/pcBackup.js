@@ -162,6 +162,7 @@ export async function saveConnection(connection) {
         serverId: connection.serverId || '',
         hostName: connection.hostName || 'PC',
         receiveDir: connection.receiveDir || '',
+        deviceName: connection.deviceName ? String(connection.deviceName).trim().slice(0, 50) : '',
       })
     );
   } catch {
@@ -262,6 +263,13 @@ export function getDeviceName() {
   return 'Phone';
 }
 
+export async function connectionDeviceName(connection) {
+  if (!connection?.deviceName || !String(connection.deviceName).trim()) {
+    return loadDeviceName();
+  }
+  return String(connection.deviceName).trim().slice(0, 50);
+}
+
 export async function loadDeviceName() {
   try {
     const saved = await AsyncStorage.getItem(DEVICE_NAME_KEY);
@@ -351,6 +359,7 @@ export async function pairDesktop(url, pairCode, { hostUrl = '', signal, timeout
         ...info,
         url: candidate,
         pairCode: cleanCode,
+        deviceName,
       };
     } catch (err) {
       if (err?.cancelled) throw err;
@@ -425,6 +434,7 @@ export async function connectDesktop(connOrUrl, pairCodeOrOpts, maybeOpts) {
         url: candidate,
         pairCode: conn.pairCode ? String(conn.pairCode).trim() : '',
         token: conn.token || '',
+        deviceName: conn.deviceName && String(conn.deviceName).trim() ? String(conn.deviceName).trim().slice(0, 50) : info.deviceName || '',
       };
     } catch (err) {
       if (err?.cancelled) throw err;
@@ -539,7 +549,7 @@ export async function checkExistingOnPc(connection, items, deviceName, { signal 
     'Content-Type': 'application/json',
     ...authHeaders(connection),
   };
-  const device = deviceName || getDeviceName();
+  const device = deviceName || (await connectionDeviceName(connection).catch(() => getDeviceName()));
   const clientId = await getDeviceId().catch(() => '');
 
   for (let i = 0; i < list.length; i += 400) {
@@ -605,11 +615,12 @@ export async function uploadItem(connOrUrl, pairCode, item, deviceName, { signal
     }
 
     const clientId = await getDeviceId().catch(() => '');
+    const uploadDeviceName = deviceName || (await connectionDeviceName(conn).catch(() => getDeviceName()));
     const params = new URLSearchParams({
       name: String(item?.name || 'file'),
       category: String(item?.category || 'other'),
       sub: String(item?.album || item?.folder || (item?.source === 'picked' ? 'Picked' : 'Phone')),
-      device: String(deviceName || getDeviceName()),
+      device: String(uploadDeviceName),
       deviceId: clientId,
       modified: String(item?.modified || 0),
       key: String(item?.key || ''),
@@ -686,7 +697,7 @@ export async function backupItems({ connection, url, pairCode, token, items, dev
     seenKeys.add(k);
     return true;
   });
-  const device = deviceName || getDeviceName();
+  const device = deviceName || (await connectionDeviceName(conn).catch(() => getDeviceName()));
   let uploaded = 0;
   let skipped = 0;
   let failed = 0;

@@ -576,12 +576,12 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
 
                 <View style={styles.actions}>
                   <TouchableOpacity
-                    style={styles.flex1}
+                    style={styles.equalBtn}
                     onPress={onBackup}
                     activeOpacity={0.85}
                     disabled={!targetList.length || busy}
                   >
-                    <ClayCyanSurface radius={18} disabled={!targetList.length || busy} style={styles.primaryBtn}>
+                    <ClayCyanSurface radius={18} disabled={!targetList.length || busy} wrapperStyle={styles.equalBtn} style={styles.primaryBtn}>
                       {busy ? (
                         <ActivityIndicator color="#04101E" size="small" />
                       ) : (
@@ -592,11 +592,12 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                     </ClayCyanSurface>
                   </TouchableOpacity>
                   <TouchableOpacity
+                    style={styles.equalBtn}
                     onPress={onSwitchPc}
                     activeOpacity={0.85}
                     disabled={busy}
                   >
-                    <ClaySurface small radius={16} style={[styles.ghostBtn, busy && styles.btnDisabled]}>
+                    <ClaySurface small radius={16} wrapperStyle={styles.equalBtn} style={[styles.ghostBtn, busy && styles.btnDisabled]}>
                       <Text style={styles.ghostBtnText}>Change PC</Text>
                     </ClaySurface>
                   </TouchableOpacity>
@@ -707,6 +708,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    paddingHorizontal: 14,
+    minHeight: 44,
   },
   primaryBtnText: { color: '#04101E', fontSize: 13, fontWeight: '800' },
   btnDisabled: { opacity: 0.55 },
@@ -760,13 +763,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   prefLabel: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '600', flex: 1, paddingRight: 8 },
-  actions: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 14 },
+  actions: { flexDirection: 'row', gap: 8, alignItems: 'stretch', marginTop: 14 },
   flex1: { flex: 1 },
+  equalBtn: { flex: 1 },
   ghostBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 12,
     paddingHorizontal: 14,
+    minHeight: 44,
   },
-  ghostBtnText: { color: '#67E8F9', fontSize: 12, fontWeight: '700' },
+  ghostBtnText: { color: '#67E8F9', fontSize: 13, fontWeight: '800' },
   deviceRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 12 },
   saveNameBtn: {
     paddingHorizontal: 14,

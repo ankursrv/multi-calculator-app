@@ -718,6 +718,61 @@ async function main() {
   assert.strictEqual(seenBody.max_tokens, routerPlus.ROUTERPLUS_MAX_TOKENS);
   assert.strictEqual(okResult.text, 'hello');
   assert.strictEqual(okResult.requestId, 'req-ok');
+
+  // Same phone, different deviceName on reconnect must reuse ONE folder:
+  // the folder is fixed at first pairing (canonical device folder), never
+  // re-derived from the (possibly renamed) display name.
+  const stableDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stable-folder-'));
+  const stableMeta = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stable-meta-'));
+  const stableServer = createBackupServer({
+    receiveDir: stableDir,
+    metaDir: stableMeta,
+    port: 48980,
+    pairCode: '654321',
+    serverId: 'stable-folder-test',
+    version: 'test',
+  });
+  await stableServer.start();
+  const stableBase = `http://127.0.0.1:${stableServer.port || 48980}`;
+  const pairStable = async (deviceName) => {
+    const res = await request(`${stableBase}/api/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-pair-code': '654321' },
+      body: JSON.stringify({ deviceId: 'dev-stable-1', deviceName }),
+    });
+    assert.strictEqual(res.status, 200, `stable pair failed for ${deviceName}: ${res.body}`);
+    return res.json;
+  };
+  const uploadStable = async (token, device, name) => {
+    const body = Buffer.from(`stable-${name}`);
+    const res = await request(
+      `${stableBase}/api/upload?name=${encodeURIComponent(name)}&category=photo&sub=DCIM&device=${encodeURIComponent(device)}&deviceId=dev-stable-1&key=k-${name}`,
+      { method: 'POST', headers: { 'x-device-token': token, 'content-type': 'application/octet-stream' }, body }
+    );
+    assert.strictEqual(res.status, 200, `stable upload failed for ${name}: ${res.body}`);
+    return res.json;
+  };
+  const firstPair = await pairStable('Oppo A55');
+  assert.ok(firstPair.deviceFolder, 'pair must return the canonical device folder');
+  const firstUpload = await uploadStable(firstPair.token, 'Oppo A55', 'one.jpg');
+  assert.strictEqual(firstUpload.path, `${firstPair.deviceFolder}/photo/DCIM/one.jpg`, 'first upload must land in canonical folder');
+  assert.ok(fs.existsSync(path.join(stableDir, firstPair.deviceFolder, 'photo', 'DCIM', 'one.jpg')), 'first file must exist in canonical folder');
+
+  const secondPair = await pairStable('Vivo V2502');
+  assert.strictEqual(secondPair.deviceFolder, firstPair.deviceFolder, 'reconnect with a different name must reuse the same folder');
+  const secondUpload = await uploadStable(secondPair.token, 'Vivo V2502', 'two.jpg');
+  assert.strictEqual(secondUpload.path, `${firstPair.deviceFolder}/photo/DCIM/two.jpg`, 'second upload must reuse canonical folder despite new name');
+  assert.ok(fs.existsSync(path.join(stableDir, firstPair.deviceFolder, 'photo', 'DCIM', 'two.jpg')), 'second file must exist in canonical folder');
+  assert.strictEqual(
+    fs.existsSync(path.join(stableDir, 'Vivo V2502')),
+    false,
+    'renamed device must not create a second top-level folder'
+  );
+  assert.strictEqual(stableServer.listFilesLocal({}).total, 2, 'both stable uploads must be listed');
+  await stableServer.stop();
+  fs.rmSync(stableDir, { recursive: true, force: true });
+  fs.rmSync(stableMeta, { recursive: true, force: true });
+
   await server.stop();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(nextDir, { recursive: true, force: true });

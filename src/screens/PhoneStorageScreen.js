@@ -644,8 +644,12 @@ export default function PhoneStorageScreen({ onBack }) {
   const [driveCat, setDriveCat] = useState('all');
   const [driveLoading, setDriveLoading] = useState(false);
   const [driveError, setDriveError] = useState('');
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [draftDevice, setDraftDevice] = useState('');
+  const [draftCat, setDraftCat] = useState('all');
 
   const mountedRef = useRef(true);
+  const lastDriveLoadRef = useRef('');
   const previewTokenRef = useRef(0);
   const previewAnimatingRef = useRef(false);
   const previewNavRef = useRef({ navigate: null, hasPrev: false, hasNext: false, active: false });
@@ -755,6 +759,7 @@ export default function PhoneStorageScreen({ onBack }) {
 
   const loadDriveFiles = useCallback(
     async (connOverride, qVal = driveQuery, catVal = driveCat, devVal = driveDevice) => {
+      lastDriveLoadRef.current = `${savedConn?.url || ''}|${qVal}|${catVal}|${devVal}`;
       const conn = connOverride || savedConn || (await loadConnection());
       if (!conn || !conn.url) {
         setDriveFiles([]);
@@ -790,6 +795,43 @@ export default function PhoneStorageScreen({ onBack }) {
     },
     [savedConn, driveQuery, driveCat, driveDevice]
   );
+
+  const activeFilterCount = (driveDevice ? 1 : 0) + (driveCat !== 'all' ? 1 : 0);
+
+  const openFilterSheet = useCallback(() => {
+    setDraftDevice(driveDevice);
+    setDraftCat(driveCat);
+    setFilterSheetOpen(true);
+  }, [driveDevice, driveCat]);
+
+  const applyDriveFilters = useCallback(() => {
+    setDriveDevice(draftDevice);
+    setDriveCat(draftCat);
+    setFilterSheetOpen(false);
+    lastDriveLoadRef.current = `${savedConn?.url || ''}|${driveQuery}|${draftCat}|${draftDevice}`;
+    loadDriveFiles(savedConn, driveQuery, draftCat, draftDevice);
+  }, [draftDevice, draftCat, savedConn, driveQuery, loadDriveFiles]);
+
+  // Live search: jaise-jaise text type hoga, thoda ruk kar results refresh honge.
+  // Empty query par bhi debounce ke baad original list wapas aa jayegi.
+  const driveSearchSeqRef = useRef(0);
+  const driveSearchTimerRef = useRef(null);
+  useEffect(() => {
+    if (!supported() || activeTab !== 'drive') return undefined;
+    driveSearchSeqRef.current += 1;
+    const seq = driveSearchSeqRef.current;
+    if (driveSearchTimerRef.current) clearTimeout(driveSearchTimerRef.current);
+    driveSearchTimerRef.current = setTimeout(() => {
+      if (!mountedRef.current || driveSearchSeqRef.current !== seq) return;
+      const loadKey = `${savedConn?.url || ''}|${driveQuery}|${driveCat}|${driveDevice}`;
+      if (loadKey === lastDriveLoadRef.current) return;
+      lastDriveLoadRef.current = loadKey;
+      loadDriveFiles(savedConn, driveQuery, driveCat, driveDevice);
+    }, 450);
+    return () => {
+      if (driveSearchTimerRef.current) clearTimeout(driveSearchTimerRef.current);
+    };
+  }, [driveQuery, activeTab, savedConn, driveCat, driveDevice, loadDriveFiles]);
 
   useEffect(() => {
     if (!supported()) return undefined;
@@ -1407,9 +1449,9 @@ export default function PhoneStorageScreen({ onBack }) {
                 {pillState === 'syncing'
                   ? `Syncing${syncActivity.total > 0 ? ` (${syncActivity.current}/${syncActivity.total})` : ''} · ${syncActivity.fileName || 'Uploading...'}`
                   : pcStatus.state === 'online'
-                    ? `Connected to ${pcStatus.hostName}`
+                    ? `Connected to PC`
                     : pcStatus.state === 'offline'
-                      ? `${pcStatus.hostName} is offline`
+                      ? `PC is offline`
                       : pcStatus.state === 'checking'
                         ? 'Checking PC connection...'
                         : 'Backup to PC'}
@@ -1512,29 +1554,27 @@ export default function PhoneStorageScreen({ onBack }) {
         <>
           {/* 3. Phone Data Sync Toggle Card */}
           {permission ? (
-            <View style={styles.cardMargin}>
-              <ClaySurface radius={24} style={styles.permissionBox}>
-                <Text style={styles.permissionTitle} numberOfLines={1}>
-                  Sync Phone Data
-                </Text>
-                <TouchableOpacity
-                  onPress={onTogglePhoneSync}
-                  activeOpacity={0.85}
-                  disabled={busy}
-                  accessibilityRole="switch"
-                  accessibilityLabel="Sync Phone Data"
-                  accessibilityState={{ checked: syncEnabled }}
-                >
-                  <Animated.View style={[styles.syncToggleTrack, { backgroundColor: syncTrackBg }]}>
-                    <Animated.View
-                      style={[
-                        styles.syncToggleThumb,
-                        { transform: [{ translateX: syncThumbX }] },
-                      ]}
-                    />
-                  </Animated.View>
-                </TouchableOpacity>
-              </ClaySurface>
+            <View style={[styles.cardMargin, styles.permissionBox]}>
+              <Text style={styles.permissionTitle} numberOfLines={1}>
+                Sync Phone Data
+              </Text>
+              <TouchableOpacity
+                onPress={onTogglePhoneSync}
+                activeOpacity={0.85}
+                disabled={busy}
+                accessibilityRole="switch"
+                accessibilityLabel="Sync Phone Data"
+                accessibilityState={{ checked: syncEnabled }}
+              >
+                <Animated.View style={[styles.syncToggleTrack, { backgroundColor: syncTrackBg }]}>
+                  <Animated.View
+                    style={[
+                      styles.syncToggleThumb,
+                      { transform: [{ translateX: syncThumbX }] },
+                    ]}
+                  />
+                </Animated.View>
+              </TouchableOpacity>
             </View>
           ) : null}
 
@@ -1564,11 +1604,7 @@ export default function PhoneStorageScreen({ onBack }) {
               </TouchableOpacity>
             </View>
 
-            {folders.length === 0 ? (
-              <Text style={styles.folderHint}>
-                Add Download, Documents or WhatsApp folders to see PDF, doc and text files.
-              </Text>
-            ) : (
+            {folders.length === 0 ? null : (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -1706,89 +1742,55 @@ export default function PhoneStorageScreen({ onBack }) {
       ) : (
         /* PC DRIVE TWO-WAY BROWSER */
         <View style={{ flex: 1 }}>
-          <View style={styles.driveSearchRow}>
-            <TextInput
-              style={styles.driveSearchInput}
-              value={driveQuery}
-              onChangeText={setDriveQuery}
-              onSubmitEditing={() => loadDriveFiles(savedConn, driveQuery, driveCat, driveDevice)}
-              placeholder="Search files stored on PC..."
-              placeholderTextColor="#64748B"
-              returnKeyType="search"
-            />
+          <View style={styles.driveSearchBar}>
+            <View style={[styles.driveSearchRow, activeFilterCount > 0 && styles.driveSearchRowActive]}>
+              <TextInput
+                style={styles.driveSearchInput}
+                value={driveQuery}
+                onChangeText={setDriveQuery}
+                onSubmitEditing={() => loadDriveFiles(savedConn, driveQuery, driveCat, driveDevice)}
+                placeholder="Search files stored on PC..."
+                placeholderTextColor="#64748B"
+                returnKeyType="search"
+              />
+              {driveQuery ? (
+                <TouchableOpacity
+                  style={styles.driveSearchClearBtn}
+                  onPress={() => {
+                    setDriveQuery('');
+                    loadDriveFiles(savedConn, '', driveCat, driveDevice);
+                  }}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close" size={18} color="#94A3B8" />
+                </TouchableOpacity>
+              ) : (
+                <Ionicons name="search-outline" size={18} color="#64748B" style={styles.driveSearchIcon} />
+              )}
+            </View>
+
             <TouchableOpacity
-              style={styles.driveSearchBtn}
-              onPress={() => loadDriveFiles(savedConn, driveQuery, driveCat, driveDevice)}
+              style={[styles.driveFilterBtn, activeFilterCount > 0 && styles.driveFilterBtnActive]}
+              onPress={openFilterSheet}
+              hitSlop={HIT_SLOP}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Filter files"
             >
-              <Ionicons name="search" size={17} color="#0B1220" />
+              <MaterialCommunityIcons
+                name="tune"
+                size={20}
+                color={activeFilterCount > 0 ? '#38BDF8' : '#67E8F9'}
+              />
+              {activeFilterCount > 0 ? (
+                <View style={styles.driveFilterBadge}>
+                  <Text style={styles.driveFilterBadgeText}>{activeFilterCount}</Text>
+                </View>
+              ) : null}
             </TouchableOpacity>
           </View>
-
-          {driveDevices.length > 1 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipScroll}
-              contentContainerStyle={styles.catRow}
-            >
-              {['', ...driveDevices].map((dev) => {
-                const active = driveDevice === dev;
-                return (
-                  <TouchableOpacity
-                    key={dev || 'all-phones'}
-                    onPress={() => {
-                      setDriveDevice(dev);
-                      loadDriveFiles(savedConn, driveQuery, driveCat, dev);
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    {active ? (
-                      <ClayCyanSurface radius={999} style={styles.catChipBtn}>
-                        <PhoneDeviceIcon size={14} tone="onCyan" />
-                        <Text style={styles.catChipTextActive}>{dev || 'All Phones'}</Text>
-                      </ClayCyanSurface>
-                    ) : (
-                      <ClayInset radius={999} style={styles.catChipBtn}>
-                        <PhoneDeviceIcon size={14} tone="dark" />
-                        <Text style={styles.catChipText}>{dev || 'All Phones'}</Text>
-                      </ClayInset>
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          ) : null}
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipScroll}
-            contentContainerStyle={styles.catRow}
-          >
-            {FILE_CATEGORIES.map((cat) => {
-              const active = cat.id === driveCat;
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  onPress={() => {
-                    setDriveCat(cat.id);
-                    loadDriveFiles(savedConn, driveQuery, cat.id, driveDevice);
-                  }}
-                  activeOpacity={0.85}
-                >
-                  {active ? (
-                    <ClayCyanSurface radius={999} style={styles.catChipBtn}>
-                      <Text style={styles.catChipTextActive}>{cat.label}</Text>
-                    </ClayCyanSurface>
-                  ) : (
-                    <ClayInset radius={999} style={styles.catChipBtn}>
-                      <Text style={styles.catChipText}>{cat.label}</Text>
-                    </ClayInset>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
 
           {driveBytes > 0 ? (
             <Text style={styles.driveMetaText}>
@@ -2059,6 +2061,105 @@ export default function PhoneStorageScreen({ onBack }) {
         }}
       />
 
+      {/* PC Drive Filter bottom sheet */}
+      <Modal
+        visible={filterSheetOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterSheetOpen(false)}
+      >
+        <View style={styles.filterSheetBackdrop}>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            activeOpacity={1}
+            onPress={() => setFilterSheetOpen(false)}
+            accessibilityLabel="Close filters"
+          />
+          <View style={styles.filterSheet}>
+            <View style={styles.filterSheetHandle} />
+            <View style={styles.filterSheetHead}>
+              <Text style={styles.filterSheetTitle}>Filter Files</Text>
+              <TouchableOpacity
+                onPress={() => setFilterSheetOpen(false)}
+                hitSlop={HIT_SLOP}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Close filters"
+              >
+                <Ionicons name="close" size={22} color="#E2E8F0" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.filterSheetBody} showsVerticalScrollIndicator={false}>
+              <Text style={styles.filterLabel}>Device</Text>
+              <View style={styles.filterChipWrap}>
+                {['', ...driveDevices].map((dev) => {
+                  const active = draftDevice === dev;
+                  return (
+                    <TouchableOpacity
+                      key={dev || 'all-phones'}
+                      onPress={() => setDraftDevice(dev)}
+                      activeOpacity={0.85}
+                    >
+                      {active ? (
+                        <ClayCyanSurface radius={999} style={styles.catChipBtn}>
+                          <PhoneDeviceIcon size={14} tone="onCyan" />
+                          <Text style={styles.catChipTextActive}>{dev || 'All Phones'}</Text>
+                        </ClayCyanSurface>
+                      ) : (
+                        <ClayInset radius={999} style={styles.catChipBtn}>
+                          <PhoneDeviceIcon size={14} tone="dark" />
+                          <Text style={styles.catChipText}>{dev || 'All Phones'}</Text>
+                        </ClayInset>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.filterLabel}>File Type</Text>
+              <View style={styles.filterChipWrap}>
+                {FILE_CATEGORIES.map((cat) => {
+                  const active = draftCat === cat.id;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      onPress={() => setDraftCat(cat.id)}
+                      activeOpacity={0.85}
+                    >
+                      {active ? (
+                        <ClayCyanSurface radius={999} style={styles.catChipBtn}>
+                          <Text style={styles.catChipTextActive}>{cat.label}</Text>
+                        </ClayCyanSurface>
+                      ) : (
+                        <ClayInset radius={999} style={styles.catChipBtn}>
+                          <Text style={styles.catChipText}>{cat.label}</Text>
+                        </ClayInset>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              onPress={applyDriveFilters}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Apply Filters"
+            >
+              <ClayCyanSurface
+                radius={999}
+                wrapperStyle={styles.applyFiltersWrap}
+                style={styles.applyFiltersBtn}
+              >
+                <Text style={styles.applyFiltersText}>Apply Filters</Text>
+              </ClayCyanSurface>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* Add Folder / Files picker modal */}
       <Modal visible={addMenuOpen} transparent animationType="fade" onRequestClose={() => setAddMenuOpen(false)}>
         <View style={styles.modalBackdrop}>
@@ -2186,8 +2287,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingHorizontal: 0,
+    paddingVertical: 6,
   },
   permissionTitle: { color: '#DEE1F9', fontSize: 14, fontWeight: '700', flex: 1 },
   syncToggleTrack: {
@@ -2267,31 +2368,126 @@ const styles = StyleSheet.create({
   },
   modeText: { color: '#94A3B8', fontSize: 13, fontWeight: '600' },
   modeTextActive: { color: '#04101E', fontSize: 13, fontWeight: '700' },
-  driveSearchRow: {
+  driveSearchBar: {
     flexDirection: 'row',
-    gap: 8,
+    alignItems: 'center',
+    gap: 10,
     marginHorizontal: 16,
     marginTop: 12,
   },
-  driveSearchInput: {
+  driveSearchRow: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 46,
     borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
     backgroundColor: '#080D1D',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
     borderTopColor: 'rgba(2, 4, 12, 0.85)',
+    paddingLeft: 16,
+    paddingRight: 14,
+  },
+  driveSearchRowActive: {
+    borderColor: '#38BDF8',
+    borderTopColor: '#38BDF8',
+    shadowColor: '#38BDF8',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  driveSearchIcon: { marginRight: 2 },
+  driveSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 0,
     color: '#DEE1F9',
     fontSize: 12.5,
   },
-  driveSearchBtn: {
-    width: 42,
+  driveSearchClearBtn: { padding: 4 },
+  driveFilterBtn: {
+    width: 46,
+    height: 46,
     borderRadius: 14,
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#0B1426',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderTopColor: 'rgba(2, 4, 12, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  driveFilterBtnActive: {
+    borderColor: '#38BDF8',
+    borderTopColor: '#38BDF8',
+    shadowColor: '#38BDF8',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  driveFilterBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: '#F97316',
+    borderWidth: 1.5,
+    borderColor: '#0E1323',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driveFilterBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  filterSheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(4, 7, 16, 0.78)',
+    justifyContent: 'flex-end',
+  },
+  filterSheet: {
+    backgroundColor: '#0B1426',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: 'rgba(56, 189, 248, 0.14)',
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 24,
+    maxHeight: '82%',
+  },
+  filterSheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#475569',
+    marginBottom: 16,
+  },
+  filterSheetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  filterSheetTitle: { color: '#FFFFFF', fontSize: 20, fontWeight: '800' },
+  filterSheetBody: { flexGrow: 0, maxHeight: 420 },
+  filterLabel: { color: '#94A3B8', fontSize: 13, fontWeight: '600', marginBottom: 10, marginTop: 4 },
+  filterChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 18,
+  },
+  applyFiltersWrap: { width: '100%', marginTop: 4 },
+  applyFiltersBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+  },
+  applyFiltersText: { color: '#04101E', fontSize: 15, fontWeight: '800' },
   driveMetaText: { color: '#BDC8D1', fontSize: 11, marginHorizontal: 16, marginTop: 8 },
   connectDriveWrap: {
     marginTop: 10,
@@ -2410,6 +2606,7 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(4, 7, 16, 0.86)', justifyContent: 'center', padding: 16 },
   modalCard: {
     backgroundColor: '#182038',
+    maxHeight: '100%',
     borderRadius: 26,
     padding: 16,
     borderTopWidth: 1.5,
@@ -2422,7 +2619,7 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(2, 4, 12, 0.9)',
   },
   modalCardFull: { flex: 1, maxHeight: '100%' },
-  previewSlideClip: { overflow: 'hidden' },
+  previewSlideClip: { overflow: 'hidden', flexShrink: 1, minHeight: 0 },
   previewSlideClipFull: { flex: 1 },
   previewPdfBox: { flex: 1, width: '100%', minHeight: 360, borderRadius: 16, backgroundColor: '#020617', overflow: 'hidden' },
   pdfCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
@@ -2435,10 +2632,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  previewImage: { width: '100%', height: 360, borderRadius: 16, backgroundColor: '#020617' },
+  previewImage: { width: '100%', height: 360, maxHeight: '100%', borderRadius: 16, backgroundColor: '#020617' },
   previewVideoWrap: {
     width: '100%',
     height: 360,
+    maxHeight: '100%',
     borderRadius: 16,
     backgroundColor: '#020617',
     overflow: 'hidden',
@@ -2581,7 +2779,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#059669',
   },
   openBtnText: { color: '#04101E', fontSize: 12.5, fontWeight: '800' },
-  previewTextBox: { width: '100%', height: 360, borderRadius: 16, backgroundColor: '#0A0E1B', padding: 12 },
+  previewTextBox: { width: '100%', height: 360, maxHeight: '100%', borderRadius: 16, backgroundColor: '#0A0E1B', padding: 12 },
   previewTextScroll: { flex: 1 },
   previewText: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
   previewNavRow: {

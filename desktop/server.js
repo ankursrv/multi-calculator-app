@@ -107,6 +107,23 @@ function sanitizeSegment(value, fallback) {
   return safe || fallback;
 }
 
+// A device's on-disk folder is fixed at first pairing (from the stored
+// device id / server name fields). Re-pairing or reconnecting with a
+// different display name must never create a second folder for the same
+// phone.
+function canonicalDeviceFolder(device) {
+  if (!device || typeof device !== 'object') return null;
+  const fromId = sanitizeSegment(device.folder || device.folderName || '', '');
+  if (fromId) return fromId;
+  const fromIdField = sanitizeSegment(
+    String(device.id || '').replace(/^dev-/i, ''),
+    ''
+  );
+  if (fromIdField) return fromIdField;
+  const fromName = sanitizeSegment(device.name || '', '');
+  return fromName || null;
+}
+
 function sanitizeFileName(value) {
   const base = String(value || '').split(/[\\/]/).pop() || '';
   let safe = cleanSegmentText(base);
@@ -443,7 +460,12 @@ function createBackupServer({
   let code = String(pairCode || crypto.randomInt(100000, 1000000));
   const id = String(serverId || crypto.randomUUID());
   let wmEnabled = !!watermarkEnabled;
-  let devices = Array.isArray(pairedDevices) ? pairedDevices.map((d) => ({ ...d })) : [];
+  let devices = Array.isArray(pairedDevices)
+    ? pairedDevices.map((d) => {
+        const folder = canonicalDeviceFolder(d);
+        return folder ? { ...d, folder } : { ...d };
+      })
+    : [];
   let diskStats = null;
   let statsCache = null;
   const activeTransfers = new Map();
@@ -768,12 +790,16 @@ function createBackupServer({
       existing = {
         id: deviceId,
         name: deviceName,
+        folder: sanitizeSegment(deviceName, 'Phone'),
         token: crypto.randomBytes(24).toString('hex'),
         createdAt: now,
         lastSeenAt: now,
       };
       devices.push(existing);
     } else {
+      // Display name may be re-sent on reconnect, but the on-disk folder is
+      // fixed at first pairing. Never mint a second folder for this device.
+      if (!existing.folder) existing.folder = canonicalDeviceFolder(existing);
       existing.name = deviceName;
       existing.lastSeenAt = now;
     }
@@ -790,6 +816,8 @@ function createBackupServer({
       hostUrl: hostUrl(),
       port: actualPort,
       receiveDir: root,
+      deviceName: existing.name,
+      deviceFolder: existing.folder || canonicalDeviceFolder(existing) || sanitizeSegment(existing.name, 'Phone'),
       watermarkEnabled: wmEnabled,
     });
   }
@@ -818,7 +846,7 @@ function createBackupServer({
     }
     const boundDevice =
       auth.via === 'token' && auth.device && claimedDeviceId
-        ? sanitizeSegment(auth.device.name || defaultDevice, 'Phone')
+        ? canonicalDeviceFolder(auth.device) || sanitizeSegment(auth.device.name || defaultDevice, 'Phone')
         : null;
     const existing = {};
 
@@ -876,7 +904,7 @@ function createBackupServer({
     }
     const effectiveDevice =
       auth.via === 'token' && auth.device && claimedDeviceId
-        ? sanitizeSegment(auth.device.name || device, 'Phone')
+        ? canonicalDeviceFolder(auth.device) || sanitizeSegment(auth.device.name || device, 'Phone')
         : device;
 
     const activeRoot = root;
