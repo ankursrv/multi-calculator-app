@@ -67,8 +67,6 @@ import {
   hideItem,
   clearHidden,
   dedupePhoneItems,
-  countByCategory,
-  filterByCategory,
   isVisual,
   isTextFile,
   isPdfFile,
@@ -842,9 +840,10 @@ export default function PhoneStorageScreen({ onBack }) {
   }, [filterSheetAnim]);
 
   const openFilterSheet = useCallback(
-    (tab = activeTab) => {
-      setFilterSheetTab(tab);
-      if (tab === 'drive') {
+    (tab) => {
+      const targetTab = tab === 'phone' || tab === 'drive' ? tab : activeTab;
+      setFilterSheetTab(targetTab);
+      if (targetTab === 'drive') {
         setDraftDevices(driveSelectedDevices);
         setDraftCats(driveCats);
       } else {
@@ -1270,14 +1269,13 @@ export default function PhoneStorageScreen({ onBack }) {
 
   const syncedCount = allItems.length - pendingCount;
 
-  const counts = useMemo(() => countByCategory(allItems), [allItems]);
   const visible = useMemo(() => {
     let list =
       category === 'pending'
         ? allItems.filter((item) => !savedConn || !isItemBackedUp(item, savedConn, doneMap))
         : phoneCats.length > 0
           ? allItems.filter((item) => phoneCats.includes(item.category))
-          : filterByCategory(allItems, 'all');
+          : allItems;
     if (folderFilter) list = list.filter((item) => item.folderUri === folderFilter);
     return list;
   }, [allItems, category, phoneCats, folderFilter, savedConn, doneMap]);
@@ -1747,63 +1745,6 @@ export default function PhoneStorageScreen({ onBack }) {
             ) : null}
           </View>
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipScroll}
-            contentContainerStyle={styles.catRow}
-          >
-            {savedConn && pendingCount > 0 ? (
-              <TouchableOpacity
-                onPress={() => {
-                  setCategory(category === 'pending' ? 'all' : 'pending');
-                  setPhoneCats([]);
-                }}
-                activeOpacity={0.85}
-              >
-                {category === 'pending' ? (
-                  <ClayCyanSurface radius={999} style={styles.catChipBtn}>
-                    <Text style={styles.catChipTextActive}>Not Backed Up</Text>
-                    <Text style={styles.catChipCountActive}>{pendingCount}</Text>
-                  </ClayCyanSurface>
-                ) : (
-                  <ClayInset radius={999} style={styles.catChipBtn}>
-                    <Text style={styles.catChipText}>Not Backed Up</Text>
-                    <Text style={styles.catChipCount}>{pendingCount}</Text>
-                  </ClayInset>
-                )}
-              </TouchableOpacity>
-            ) : null}
-            {FILE_CATEGORIES.map((cat) => {
-              const active =
-                category !== 'pending' &&
-                (cat.id === 'all' ? phoneCats.length === 0 : phoneCats.includes(cat.id));
-              const n = counts[cat.id] || 0;
-              if (cat.id !== 'all' && n === 0) return null;
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  onPress={() => {
-                    setCategory('all');
-                    setPhoneCats(cat.id === 'all' ? [] : [cat.id]);
-                  }}
-                  activeOpacity={0.85}
-                >
-                  {active ? (
-                    <ClayCyanSurface radius={999} style={styles.catChipBtn}>
-                      <Text style={styles.catChipTextActive}>{cat.label}</Text>
-                      <Text style={styles.catChipCountActive}>{n}</Text>
-                    </ClayCyanSurface>
-                  ) : (
-                    <ClayInset radius={999} style={styles.catChipBtn}>
-                      <Text style={styles.catChipText}>{cat.label}</Text>
-                      <Text style={styles.catChipCount}>{n}</Text>
-                    </ClayInset>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
 
           {loading ? (
             <View style={styles.centerBox}>
@@ -1876,7 +1817,7 @@ export default function PhoneStorageScreen({ onBack }) {
             <View style={styles.driveFilterWrap}>
               <TouchableOpacity
                 style={[styles.driveFilterBtn, activeFilterCount > 0 && styles.driveFilterBtnActive]}
-                onPress={openFilterSheet}
+                onPress={() => openFilterSheet('drive')}
                 hitSlop={HIT_SLOP}
                 activeOpacity={0.85}
                 accessibilityRole="button"
@@ -2187,9 +2128,10 @@ export default function PhoneStorageScreen({ onBack }) {
             <BlurView
               pointerEvents="none"
               blurTarget={Platform.OS === 'android' ? blurTargetRef : undefined}
-              intensity={85}
+              intensity={100}
+              blurReductionFactor={2}
               tint="dark"
-              blurMethod="dimezisBlurViewSdk31Plus"
+              blurMethod="dimezisBlurView"
               style={StyleSheet.absoluteFillObject}
             />
             <TouchableOpacity
@@ -2585,7 +2527,17 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
   },
   driveSearchClearBtn: { padding: 4 },
-  driveFilterWrap: { width: 46, height: 46, overflow: 'visible' },
+  driveFilterWrap: {
+    width: 58,
+    height: 58,
+    marginTop: -6,
+    marginBottom: -6,
+    marginLeft: -6,
+    marginRight: -6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
   driveFilterBtn: {
     width: 46,
     height: 46,
@@ -2606,25 +2558,25 @@ const styles = StyleSheet.create({
   },
   driveFilterBadge: {
     position: 'absolute',
-    top: -6,
-    right: -6,
-    zIndex: 10,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
+    top: 0,
+    right: 0,
+    zIndex: 100,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     paddingHorizontal: 4,
     backgroundColor: '#F97316',
     borderWidth: 1.5,
     borderColor: '#0E1323',
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
+    elevation: 8,
   },
   driveFilterBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   filterSheetBackdropContainer: { flex: 1, justifyContent: 'flex-end' },
   filterSheetBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(4, 7, 16, 0.35)',
+    backgroundColor: 'rgba(4, 7, 16, 0.12)',
   },
   catChipBase: {
     flexDirection: 'row',
@@ -2651,7 +2603,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 24,
-    maxHeight: '82%',
+    maxHeight: '90%',
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   filterSheetHandle: {
     alignSelf: 'center',
@@ -2668,7 +2622,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   filterSheetTitle: { color: '#FFFFFF', fontSize: 20, fontWeight: '800' },
-  filterSheetBody: { flexGrow: 0, maxHeight: 420 },
+  filterSheetBody: { flexGrow: 0, flexShrink: 1, minHeight: 0, maxHeight: 420 },
   filterLabel: { color: '#94A3B8', fontSize: 13, fontWeight: '600', marginBottom: 10, marginTop: 4 },
   filterChipWrap: {
     flexDirection: 'row',
@@ -2677,7 +2631,7 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 18,
   },
-  applyFiltersWrap: { width: '100%', marginTop: 4 },
+  applyFiltersWrap: { width: '100%', marginTop: 4, flexShrink: 0 },
   applyFiltersBtn: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -2722,7 +2676,17 @@ const styles = StyleSheet.create({
   },
   addFolderText: { color: '#7BD0FF', fontSize: 12, fontWeight: '600' },
   foldersActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  phoneFilterWrap: { width: 34, height: 32, overflow: 'visible' },
+  phoneFilterWrap: {
+    width: 44,
+    height: 42,
+    marginTop: -5,
+    marginBottom: -5,
+    marginLeft: -5,
+    marginRight: -5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
   phoneFilterBtn: {
     width: 34,
     height: 32,
@@ -2736,9 +2700,9 @@ const styles = StyleSheet.create({
   },
   phoneFilterBadge: {
     position: 'absolute',
-    top: -5,
-    right: -5,
-    zIndex: 10,
+    top: 0,
+    right: 0,
+    zIndex: 100,
     minWidth: 18,
     height: 18,
     borderRadius: 9,
@@ -2748,7 +2712,7 @@ const styles = StyleSheet.create({
     borderColor: '#0E1323',
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
+    elevation: 8,
   },
   chipScroll: { flexGrow: 0, flexShrink: 0 },
   folderChips: { gap: 8, alignItems: 'center' },
