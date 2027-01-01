@@ -52,6 +52,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
   const [prefs, setPrefs] = useState(DEFAULT_BACKUP_PREFS);
   const [deviceName, setDeviceName] = useState('');
   const [deviceSavedHint, setDeviceSavedHint] = useState(false);
+  const [deviceEditing, setDeviceEditing] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const abortRef = useRef(null);
@@ -74,7 +75,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
         setResult(null);
       }
       setScannerOpen(false);
-      setDeviceSavedHint(false);
+      setDeviceEditing(false);
       const [saved, done, loadedPrefs, loadedDeviceName] = await Promise.all([
         loadConnection(),
         loadDoneMap(),
@@ -85,6 +86,7 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
       setDoneMap(done || {});
       setPrefs(loadedPrefs || DEFAULT_BACKUP_PREFS);
       setDeviceName(loadedDeviceName || '');
+      setDeviceSavedHint(!!loadedDeviceName);
       if (saved && saved.url) {
         setUrl(saved.url);
         setCode(saved.pairCode || '');
@@ -440,20 +442,28 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
 
                 <View style={styles.deviceRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.label}>Phone folder name on PC</Text>
-                    <ClayInset radius={14} style={styles.inputWrap}>
+                    <Text style={styles.label}>Folder name on PC</Text>
+                    <ClayInset radius={14} style={styles.deviceNameInputWrap}>
                       <TextInput
-                        style={styles.input}
+                        style={[styles.input, styles.deviceNameInput]}
                         value={deviceName}
-                        onChangeText={(v) => {
-                          setDeviceName(v);
-                          setDeviceSavedHint(false);
-                        }}
+                        onChangeText={setDeviceName}
                         placeholder="e.g. Vivo V29 or Oppo Reno"
                         placeholderTextColor="#475569"
                         maxLength={50}
-                        editable={!busy}
+                        editable={!busy && (!deviceSavedHint || deviceEditing)}
                       />
+                      {deviceSavedHint && !deviceEditing ? (
+                        <TouchableOpacity
+                          onPress={() => setDeviceEditing(true)}
+                          hitSlop={HIT_SLOP}
+                          activeOpacity={0.8}
+                          accessibilityRole="button"
+                          accessibilityLabel="Edit saved folder name"
+                        >
+                          <Ionicons name="create-outline" size={18} color="#67E8F9" />
+                        </TouchableOpacity>
+                      ) : null}
                     </ClayInset>
                   </View>
                   <TouchableOpacity
@@ -461,15 +471,25 @@ export default function PcBackupModal({ visible, items, onClose, onBackupDone })
                       const savedName = await saveDeviceName(deviceName);
                       setDeviceName(savedName);
                       setDeviceSavedHint(true);
+                      setDeviceEditing(false);
                       if (info?.url && info?.pairCode) {
                         pairDesktop(info.url, info.pairCode, { hostUrl: info.hostUrl || '' }).catch(() => {});
                       }
                     }}
                     activeOpacity={0.85}
-                    disabled={busy}
+                    disabled={busy || (deviceSavedHint && !deviceEditing)}
                   >
-                    <ClaySurface small radius={14} style={[styles.saveNameBtn, busy && styles.btnDisabled]}>
-                      <Text style={styles.saveNameBtnText}>{deviceSavedHint ? 'Saved' : 'Save'}</Text>
+                    <ClaySurface
+                      small
+                      radius={14}
+                      style={[
+                        styles.saveNameBtn,
+                        (busy || (deviceSavedHint && !deviceEditing)) && styles.btnDisabled,
+                      ]}
+                    >
+                      <Text style={styles.saveNameBtnText}>
+                        {deviceSavedHint ? (deviceEditing ? 'Update' : 'Saved') : 'Save'}
+                      </Text>
                     </ClaySurface>
                   </TouchableOpacity>
                 </View>
@@ -697,6 +717,13 @@ const styles = StyleSheet.create({
   scannerHint: { color: '#94A3B8', fontSize: 11.5, textAlign: 'center' },
   label: { color: '#67E8F9', fontSize: 11, fontWeight: '700', marginBottom: 6 },
   inputWrap: { paddingHorizontal: 12, paddingVertical: 2 },
+  deviceNameInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 2,
+  },
+  deviceNameInput: { flex: 1 },
   input: {
     paddingVertical: 9,
     color: '#E2E8F0',
