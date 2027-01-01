@@ -3,6 +3,7 @@ import {
   StyleSheet,
   View,
   Text,
+  useWindowDimensions,
   TouchableOpacity,
   Animated,
   Easing,
@@ -579,6 +580,8 @@ const Tile = React.memo(function Tile({ item, size, backedUp, imageHeaders, onPr
 });
 
 export default function PhoneStorageScreen({ onBack }) {
+  const { height: windowHeight } = useWindowDimensions();
+  const sheetSlideDistance = Math.round(windowHeight * 0.85);
   const [activeTab, setActiveTab] = useState('phone'); // 'phone' | 'drive'
   const [permission, setPermission] = useState(null);
   const [items, setItems] = useState([]);
@@ -819,7 +822,7 @@ export default function PhoneStorageScreen({ onBack }) {
         toValue: 1,
         duration: 280,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
+        useNativeDriver: true,
       }).start();
     }, 32);
     return () => {
@@ -833,7 +836,7 @@ export default function PhoneStorageScreen({ onBack }) {
       toValue: 0,
       duration: 220,
       easing: Easing.in(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished && mountedRef.current) setFilterSheetMounted(false);
     });
@@ -2106,17 +2109,32 @@ export default function PhoneStorageScreen({ onBack }) {
         }}
       />
 
-      {/* PC Drive Filter bottom sheet (smooth animated open/close) */}
+      {/* Android/iOS blur lives in the same hierarchy as BlurTargetView so native
+          blur can capture the screen content behind the filter sheet. */}
+      {filterSheetMounted ? (
+        <BlurView
+          pointerEvents="none"
+          blurTarget={Platform.OS === 'android' ? blurTargetRef : undefined}
+          intensity={100}
+          blurReductionFactor={2}
+          tint="dark"
+          blurMethod="dimezisBlurView"
+          style={StyleSheet.absoluteFillObject}
+        />
+      ) : null}
+
+      {/* Filter Files bottom sheet (smooth animated open/close) */}
       <Modal
         visible={filterSheetMounted}
         transparent
         animationType="none"
         onRequestClose={closeFilterSheet}
       >
-        <View style={styles.filterSheetBackdropContainer}>
+        <SafeAreaView style={styles.filterSheetBackdropContainer} edges={['bottom']}>
           <Animated.View
+            pointerEvents="none"
             style={[
-              styles.filterSheetBackdrop,
+              styles.filterSheetDim,
               {
                 opacity: filterSheetAnim.interpolate({
                   inputRange: [0, 1],
@@ -2124,23 +2142,13 @@ export default function PhoneStorageScreen({ onBack }) {
                 }),
               },
             ]}
-          >
-            <BlurView
-              pointerEvents="none"
-              blurTarget={Platform.OS === 'android' ? blurTargetRef : undefined}
-              intensity={100}
-              blurReductionFactor={2}
-              tint="dark"
-              blurMethod="dimezisBlurView"
-              style={StyleSheet.absoluteFillObject}
-            />
-            <TouchableOpacity
-              style={{ flex: 1 }}
-              activeOpacity={1}
-              onPress={closeFilterSheet}
-              accessibilityLabel="Close filters"
-            />
-          </Animated.View>
+          />
+          <TouchableOpacity
+            style={StyleSheet.absoluteFillObject}
+            activeOpacity={1}
+            onPress={closeFilterSheet}
+            accessibilityLabel="Close filters"
+          />
           <Animated.View
             style={[
               styles.filterSheet,
@@ -2149,7 +2157,7 @@ export default function PhoneStorageScreen({ onBack }) {
                   {
                     translateY: filterSheetAnim.interpolate({
                       inputRange: [0, 1],
-                      outputRange: ['100%', '0%'],
+                      outputRange: [sheetSlideDistance, 0],
                     }),
                   },
                 ],
@@ -2278,7 +2286,7 @@ export default function PhoneStorageScreen({ onBack }) {
               </ClayCyanSurface>
             </TouchableOpacity>
           </Animated.View>
-        </View>
+        </SafeAreaView>
       </Modal>
 
       {/* Add Folder / Files picker modal */}
@@ -2506,7 +2514,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#080D1D',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
-    borderTopColor: 'rgba(2, 4, 12, 0.85)',
     paddingLeft: 16,
     paddingRight: 14,
   },
@@ -2537,6 +2544,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
+    zIndex: 50,
+    elevation: 50,
+    shadowColor: 'transparent',
   },
   driveFilterBtn: {
     width: 46,
@@ -2545,7 +2555,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#0B1426',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
-    borderTopColor: 'rgba(2, 4, 12, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2572,11 +2581,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     elevation: 8,
   },
-  driveFilterBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  driveFilterBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '800',
+    includeFontPadding: false,
+    textAlign: 'center',
+  },
   filterSheetBackdropContainer: { flex: 1, justifyContent: 'flex-end' },
-  filterSheetBackdrop: {
+  filterSheetDim: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(4, 7, 16, 0.12)',
+    backgroundColor: 'rgba(4, 7, 16, 0.18)',
   },
   catChipBase: {
     flexDirection: 'row',
@@ -2602,9 +2618,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(56, 189, 248, 0.14)',
     paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 24,
-    maxHeight: '90%',
-    flexShrink: 1,
+    paddingBottom: 0,
+    height: '78%',
+    flexDirection: 'column',
+    flexShrink: 0,
     overflow: 'hidden',
   },
   filterSheetHandle: {
@@ -2622,7 +2639,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   filterSheetTitle: { color: '#FFFFFF', fontSize: 20, fontWeight: '800' },
-  filterSheetBody: { flexGrow: 0, flexShrink: 1, minHeight: 0, maxHeight: 420 },
+  filterSheetBody: { flex: 1, minHeight: 0 },
   filterLabel: { color: '#94A3B8', fontSize: 13, fontWeight: '600', marginBottom: 10, marginTop: 4 },
   filterChipWrap: {
     flexDirection: 'row',
@@ -2631,7 +2648,7 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 18,
   },
-  applyFiltersWrap: { width: '100%', marginTop: 4, flexShrink: 0 },
+  applyFiltersWrap: { width: '100%', marginTop: 8, marginBottom: 12, flexShrink: 0 },
   applyFiltersBtn: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -2675,7 +2692,15 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   addFolderText: { color: '#7BD0FF', fontSize: 12, fontWeight: '600' },
-  foldersActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  foldersActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 6,
+    marginTop: -0,
+    paddingRight: 6,
+    marginRight: -6,
+  },
   phoneFilterWrap: {
     width: 44,
     height: 42,
@@ -2686,6 +2711,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
+    zIndex: 50,
+    elevation: 50,
+    shadowColor: 'transparent',
   },
   phoneFilterBtn: {
     width: 34,
@@ -2694,7 +2722,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#0B1426',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
-    borderTopColor: 'rgba(2, 4, 12, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
   },
